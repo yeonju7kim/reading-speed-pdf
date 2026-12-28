@@ -801,6 +801,12 @@ async function render() {
   $("markdone").hidden = !doc?.words;
   $("markdone").value = p?.done ? "off" : "on";
   $("markdone").textContent = p?.done ? "다 읽음 표시 풀기" : "이 논문 다 읽음";
+  const next = doc && nextPaper(list, papers, inList);
+  $("next").disabled = !next;
+  $("next").classList.toggle("ready", !!next && !!p?.done);
+  $("next").title = next?.title || "";
+  $("nexttitle").textContent = next?.title || "읽을 논문이 더 없어요";
+  $("next").onclick = () => { location.href = viewerLink(next); };
   $("goto").hidden = !p || !!run;
   if (p) {
     const s = rs.reduce((a, r) => a + r.seconds, 0), speed = s >= 60 ? rs.reduce((a, r) => a + r.words, 0) / s * 60 : 200;
@@ -945,6 +951,13 @@ chrome.runtime.onMessage.addListener((m, _, reply) => {
   return true;
 });
 
+// 목록에서 지금 논문 다음에 있는, 아직 다 읽지 않은 논문. 같은 카테고리를 먼저 보고 끝까지 가면 처음으로 돌아간다.
+function nextPaper(list, papers, cur) {
+  const done = new Set(papers.filter((p) => p.done).map((p) => p.key)), cat = cur ? cur.cat : tab;
+  const at = list.indexOf(cur) + 1;
+  const left = [...list.slice(at), ...list.slice(0, at)].filter((l) => l.key !== doc.key && !done.has(l.key));
+  return left.find((l) => l.cat === cat) || left[0];
+}
 async function askCat(old = "") {
   const name = prompt(old ? "카테고리의 새 이름" : "새 카테고리 이름", old)?.trim().slice(0, 40);
   if (!name) return "";

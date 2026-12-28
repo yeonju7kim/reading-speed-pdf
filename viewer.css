@@ -75,3 +75,5 @@ select { font:inherit; color:inherit; background:#fff; border:1px solid var(--li
 #empty { z-index:20; background:var(--desk); } #resume { background:var(--go); border-color:var(--go); color:#fff; padding:8px 16px; margin-bottom:22px; } #resume:hover { background:#084d43; }
 #markdone { width:100%; margin-top:8px; } .rows .donebtn { border:1px solid var(--line); white-space:nowrap; font-size:12px; }
 #home #backup { margin:26px 0 0; } #backup button { background:#fff; }
+#next { width:100%; margin-top:6px; } #next small { display:block; color:var(--soft); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #next:disabled { cursor:default; background:none; } #next:disabled span { opacity:.45; }
+#next.ready { background:var(--go); border-color:var(--go); color:#fff; } #next.ready small { color:inherit; } #next.ready:hover { background:#084d43; }
