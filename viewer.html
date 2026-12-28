@@ -44,6 +44,9 @@
           <p id="lempty"></p>
         </section>
         <p class="hint">arXiv 링크를 오른쪽 클릭해도 저장할 수 있어요. 내 컴퓨터의 PDF는 여기에 끌어다 놓으세요.</p>
+        <section id="backup"><h2>백업</h2>
+          <button id="export">모두 백업</button> <button id="import">백업 불러오기</button><input type="file" id="importfile" accept="application/json,.json" hidden>
+          <p class="hint" id="backupmsg" role="status">논문 목록, 멈춘 곳, 메모, 하이라이트, 기록을 파일 하나로 저장해요. 확장 폴더를 옮기거나 다시 설치하기 전에 받아 두세요.</p></section>
       </div>
     </div>
   </div>
@@ -57,6 +60,7 @@
       <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>H 이 줄 하이라이트 (다시 누르면 지우기)<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
     </section>
     <section id="doc" hidden><div class="track"><i id="fillbar"></i></div><p id="left"></p>
+      <button id="markdone" hidden></button>
       <p class="row"><select id="savecat" aria-label="읽을 논문에 저장"></select><a id="original" hidden>원본 보기</a></p></section>
     <dl>
       <div><dt>지금 연속 집중</dt><dd id="streak">–</dd></div>

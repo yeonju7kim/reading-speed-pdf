@@ -1,5 +1,5 @@
 import * as pdfjsLib from "./lib/pdf.min.mjs";
-import { loadAll, focusRuns, longest, minutes, progress, viewerLink, FOCUS_GAP, BASIC, toPdfUrl, paperKey, addToList, addCat } from "./shared.js";
+import { loadAll, focusRuns, longest, minutes, progress, viewerLink, FOCUS_GAP, BASIC, toPdfUrl, paperKey, addToList, addCat, exportAll, importAll } from "./shared.js";
 globalThis.pdfjsLib = pdfjsLib;
 const { EventBus, PDFViewer, PDFLinkService } = await import("./lib/pdf_viewer.mjs");
 const lib = (p) => chrome.runtime.getURL("lib/" + p);
@@ -114,7 +114,8 @@ async function study(pdf, d, name, current) {
   const key = "paper:" + d.key, saved = (await chrome.storage.local.get(key))[key];
   await viewer.pagesPromise;
   if (!current()) return;
-  if (!run) { d.place = saved || null; if (saved && !saved.done) await goPlace(); }
+  d.place = saved || null;
+  if (!run) { if (saved && !saved.done) await goPlace(); }
   else savePlace(run.cur);
   render();
 }
@@ -416,11 +417,24 @@ function savePlace(at) {
   const ls = linesOf(at.page) || [];
   let { page, i } = at;
   const read = doc.words.slice(0, page - 1).reduce((a, b) => a + b, 0) + count(ls.slice(0, i).map((l) => l.text).join("\n")).words;
-  let ended = read >= doc.body;
+  const finished = !!doc.place?.finished; // 직접 다 읽었다고 한 논문은 다시 펼쳐 봐도 그대로 둔다
+  let ended = finished || read >= doc.body;
   if (i >= ls.length) { if (page < doc.pages) { page++; i = 0; } else { ended = true; i = Math.max(0, ls.length - 1); } }
-  doc.place = { key: doc.key, url: doc.url, title: docTitle, page, i, pages: doc.pages, frac: Math.min(1, read / doc.body), left: Math.max(0, doc.body - read), done: ended, at: Date.now() };
+  doc.place = { key: doc.key, url: doc.url, title: docTitle, page, i, pages: doc.pages, frac: Math.min(1, read / doc.body), left: Math.max(0, doc.body - read), done: ended, finished, at: Date.now() };
   chrome.storage.local.set({ ["paper:" + doc.key]: doc.place });
 }
+
+// 부록이 남아 있어도 다 읽은 것으로 하거나, 그 표시를 푼다.
+async function setDone(p, on) {
+  const next = { ...p, done: on, finished: on, at: Date.now() };
+  if (doc?.key === p.key) doc.place = next;
+  await chrome.storage.local.set({ ["paper:" + p.key]: next });
+}
+$("markdone").onclick = () => {
+  if (run) endLines(); // 읽던 줄까지 기록하고 끝낸다
+  if (!doc.place) savePlace({ page: viewer.currentPageNumber, i: 0 });
+  if (doc.place) setDone(doc.place, $("markdone").value === "on");
+};
 
 async function goPlace() {
   closeHome();
@@ -784,11 +798,14 @@ async function render() {
     li.append(b);
     return li;
   }));
+  $("markdone").hidden = !doc?.words;
+  $("markdone").value = p?.done ? "off" : "on";
+  $("markdone").textContent = p?.done ? "다 읽음 표시 풀기" : "이 논문 다 읽음";
   $("goto").hidden = !p || !!run;
   if (p) {
     const s = rs.reduce((a, r) => a + r.seconds, 0), speed = s >= 60 ? rs.reduce((a, r) => a + r.words, 0) / s * 60 : 200;
     $("goto").textContent = `멈춘 곳으로 (${p.page}쪽)`;
-    $("fillbar").style.width = p.frac * 100 + "%";
+    $("fillbar").style.width = (p.done ? 100 : p.frac * 100) + "%";
     $("left").textContent = p.done ? "본문을 다 읽었어요" : `본문 ${Math.floor(p.frac * 100)}%, 약 ${Math.max(1, Math.round(p.left / speed))}분 남음`;
   }
   renderHome(papers, list, allNotes, cats);
@@ -833,7 +850,15 @@ function renderHome(papers, list, notes, cats) {
   const memoCount = (key) => { const n = notes.filter((o) => o.key === key).length; return n ? `, 메모 ${n}개` : ""; };
   const now = papers.filter((p) => !p.done).slice(0, 5);
   $("papers").hidden = !now.length;
-  $("plist").replaceChildren(...now.map((p) => paperRow(p, progress(p) + memoCount(p.key) + (p.url ? "" : ". 같은 PDF를 다시 열면 이어져요"), () => chrome.storage.local.remove("paper:" + p.key))));
+  $("plist").replaceChildren(...now.map((p) => {
+    const li = paperRow(p, progress(p) + memoCount(p.key) + (p.url ? "" : ". 같은 PDF를 다시 열면 이어져요"), () => chrome.storage.local.remove("paper:" + p.key));
+    const b = document.createElement("button");
+    b.className = "donebtn";
+    b.textContent = "다 읽음";
+    b.onclick = () => setDone(p, true);
+    li.insertBefore(b, li.lastChild);
+    return li;
+  }));
   const chip = (name, value) => {
     const b = document.createElement("button"), n = list.filter((l) => !value || l.cat === value).length;
     b.textContent = n ? `${name} ${n}` : name;
@@ -885,6 +910,25 @@ for (const a of document.querySelectorAll('a[href="viewer.html"]')) a.addEventLi
 });
 $("resume").onclick = closeHome;
 addEventListener("popstate", (e) => { if (doc) showHome(!!e.state?.home); });
+
+$("export").onclick = async () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([await exportAll()], { type: "application/json" }));
+  a.download = `읽기기록-백업-${new Date().toLocaleDateString("sv-SE")}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $("backupmsg").textContent = "백업 파일을 내려받았어요. 새로 설치한 뒤 ‘백업 불러오기’로 고르세요.";
+};
+$("import").onclick = () => $("importfile").click();
+$("importfile").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const n = await importAll(await f.text()).catch((err) => { console.error(err); return null; });
+  e.target.value = "";
+  if (n && doc) doc.place = (await chrome.storage.local.get("paper:" + doc.key))["paper:" + doc.key] || doc.place;
+  $("backupmsg").textContent = n ? `불러왔어요. 읽을 논문 ${n.list}편, 읽던 논문 ${n.papers}편, 메모 ${n.notes}개, 하이라이트 ${n.pens}개` : "이 확장에서 만든 백업 파일이 아니에요.";
+  render();
+};
 
 // 기록 화면에서 이 탭으로 돌아올 수 있게 이름표를 넘긴다.
 const viewerId = crypto.randomUUID();

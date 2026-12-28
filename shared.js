@@ -61,3 +61,29 @@ export async function addCat(name) {
   const { cats = [BASIC] } = await chrome.storage.local.get("cats");
   if (!cats.includes(name)) await chrome.storage.local.set({ cats: [...cats, name] });
 }
+
+// ── 백업 ────────────────────────────────────────────────
+const BACKUP = "reading-speed-pdf";
+const ITEM = /^(paper|list|note|hl):/, SETTING = ["color", "penColor", "unit", "mode", "arxivAuto", "folded"];
+export async function exportAll() {
+  return JSON.stringify({ app: BACKUP, at: Date.now(), data: await chrome.storage.local.get(null) });
+}
+// 지금 있는 것에 합친다. 겹치면 나중 것을 남기고, 지금 정해 둔 설정은 바꾸지 않는다. 백업 파일이 아니면 null
+export async function importAll(text) {
+  let file;
+  try { file = JSON.parse(text); } catch { return null; }
+  const d = file?.data;
+  if (file?.app !== BACKUP || !d || typeof d !== "object") return null;
+  const s = await chrome.storage.local.get(null), out = {};
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  for (const [k, v] of Object.entries(d)) if (ITEM.test(k) && isObj(v) && (!s[k] || v.at > s[k].at)) out[k] = v;
+  for (const k of SETTING) if (k in d && !(k in s)) out[k] = d[k];
+  const live = Object.keys(d).filter((k) => k.startsWith("live:")).map((k) => d[k]);
+  const byId = new Map([...live, ...(Array.isArray(d.records) ? d.records : []), ...(s.records || [])]
+    .filter((r) => isObj(r) && r.id && r.at > 0 && r.seconds > 0).map((r) => [r.id, r]));
+  out.records = [...byId.values()].sort((a, b) => b.at - a.at).slice(0, 20000);
+  out.cats = [...new Set([...(s.cats || [BASIC]), ...(Array.isArray(d.cats) ? d.cats.filter((c) => typeof c === "string") : [])])];
+  await chrome.storage.local.set(out);
+  const n = (p) => Object.keys(d).filter((k) => k.startsWith(p)).length;
+  return { list: n("list:"), papers: n("paper:"), notes: n("note:"), pens: n("hl:") };
+}

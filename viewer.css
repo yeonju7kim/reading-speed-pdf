@@ -73,3 +73,5 @@ select { font:inherit; color:inherit; background:#fff; border:1px solid var(--li
 .pen { position:absolute; z-index:3; pointer-events:none; mix-blend-mode:multiply; }
 .nlist .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
 #empty { z-index:20; background:var(--desk); } #resume { background:var(--go); border-color:var(--go); color:#fff; padding:8px 16px; margin-bottom:22px; } #resume:hover { background:#084d43; }
+#markdone { width:100%; margin-top:8px; } .rows .donebtn { border:1px solid var(--line); white-space:nowrap; font-size:12px; }
+#home #backup { margin:26px 0 0; } #backup button { background:#fff; }
