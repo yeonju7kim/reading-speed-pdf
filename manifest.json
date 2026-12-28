@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "PDF 읽기속도 측정",
+  "version": "1.4.1",
+  "description": "PDF 논문을 한 줄씩 넘기며 읽고, 속도와 집중 시간, 멈춘 곳, 메모, 읽을 논문 목록을 남깁니다.",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "읽기속도 측정으로 열기",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "declarativeNetRequestWithHostAccess",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "file:///*",
+    "https://arxiv.org/*",
+    "https://www.arxiv.org/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; frame-ancestors 'none'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "viewer.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

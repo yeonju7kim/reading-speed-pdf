@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PDF 읽기속도 측정</title>
+<link rel="icon" href="icons/48.png">
+<link rel="stylesheet" href="lib/pdf_viewer.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header lang="ko">
+  <a class="btn" href="viewer.html">논문 목록</a>
+  <button id="open">PDF 열기</button>
+  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  <span id="title"></span>
+  <button id="goto" hidden></button>
+  <button id="memo" hidden>메모 (M)</button>
+  <span class="group modes" role="group" aria-label="재는 방식">
+    <button id="mLine">줄 클릭</button><button id="mDrag">드래그</button>
+  </span>
+  <select id="unit" aria-label="한 번에 넘기는 양"><option value="1">1줄씩</option><option value="2">2줄씩</option><option value="3">3줄씩</option><option value="p">문단씩</option></select>
+  <span class="group" id="nav" hidden>
+    <input id="page" inputmode="numeric" aria-label="쪽 번호"><span id="pages"></span>
+    <button id="out" aria-label="축소">−</button>
+    <button id="fit">너비 맞춤</button>
+    <button id="in" aria-label="확대">+</button>
+  </span>
+  <button id="panel" aria-expanded="true" aria-controls="side">패널 접기</button>
+</header>
+<main>
+  <div id="stage">
+    <div id="container" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
+    <div id="empty" lang="ko">
+      <div id="msg" hidden><p id="message"></p><button id="action" hidden></button></div>
+      <div id="home" hidden>
+        <section id="papers" hidden><h2>이어 읽기</h2><ol class="rows" id="plist"></ol></section>
+        <section>
+          <h2>읽을 논문</h2>
+          <div id="cats"></div>
+          <form id="urlform"><input id="url" placeholder="arXiv 번호나 주소 (예: 2605.20356)" aria-label="arXiv 번호나 PDF 주소"><button value="save">목록에 저장</button><button value="open">바로 읽기</button></form>
+          <ol class="rows" id="llist"></ol>
+          <p id="lempty"></p>
+        </section>
+        <p class="hint">arXiv 링크를 오른쪽 클릭해도 저장할 수 있어요. 내 컴퓨터의 PDF는 여기에 끌어다 놓으세요.</p>
+      </div>
+    </div>
+  </div>
+  <aside id="side" lang="ko">
+    <section id="now">
+      <p id="state" role="status"></p>
+      <p class="big"><b id="wpm">–</b> <span>단어/분</span></p>
+      <p class="sub"><b id="cpm">–</b> 글자/분</p>
+      <p class="detail" id="detail"></p>
+      <button id="finish" hidden>여기까지 읽음 (Enter)</button>
+      <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
+    </section>
+    <section id="doc" hidden><div class="track"><i id="fillbar"></i></div><p id="left"></p>
+      <p class="row"><select id="savecat" aria-label="읽을 논문에 저장"></select><a id="original" hidden>원본 보기</a></p></section>
+    <dl>
+      <div><dt>지금 연속 집중</dt><dd id="streak">–</dd></div>
+      <div><dt>오늘 최장 집중</dt><dd id="longest">–</dd></div>
+      <div><dt>오늘 평균</dt><dd id="today">–</dd></div>
+      <div><dt>전체 평균</dt><dd id="all">–</dd></div>
+    </dl>
+    <p class="amount" id="amount"></p>
+    <div class="pair"><a class="wide" href="viewer.html">논문 목록</a><a class="wide" id="stats" href="stats.html" target="_blank">시간별 기록</a></div>
+    <fieldset id="colors"><legend>하이라이트 색</legend></fieldset>
+    <label class="opt"><input type="checkbox" id="auto"> arXiv PDF를 항상 여기서 열기</label>
+    <section id="notes" hidden><div class="listhead"><h2>메모</h2><button id="copynotes">모두 복사</button></div><ol id="nlist"></ol></section>
+    <div class="listhead"><h2>기록</h2><button id="clear" hidden>모두 지우기</button></div>
+    <ol id="list"></ol>
+  </aside>
+</main>
+<form id="editor" lang="ko" hidden><p id="quote"></p><textarea id="text" rows="3" aria-label="메모" placeholder="메모"></textarea>
+  <div><small>Enter 저장, Shift+Enter 줄바꿈, Esc 닫기</small><button type="button" id="delnote">지우기</button><button>저장</button></div></form>
+<div id="pill" lang="ko" hidden></div>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

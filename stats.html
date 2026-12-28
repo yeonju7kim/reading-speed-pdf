@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>읽은 양 기록</title>
+<link rel="icon" href="icons/48.png"><link rel="stylesheet" href="stats.css"></head>
+<body><main>
+<p><a href="viewer.html">논문 목록</a></p>
+<h1>읽은 양 기록</h1>
+<div class="bar">
+  <span class="seg" id="period"><button data-v="day">시간별</button><button data-v="month">날짜별</button></span>
+  <span class="seg" id="metric"><button data-v="chars">글자</button><button data-v="words">단어</button><button data-v="lines">줄</button></span>
+  <span class="nav"><button id="prev" aria-label="이전">‹</button><b id="range"></b><button id="next" aria-label="다음">›</button></span>
+</div>
+<div class="tiles" id="tiles"></div>
+<figure><figcaption id="cap"></figcaption><div id="chart"></div><div id="tip" hidden></div></figure>
+<p id="note"></p>
+<details><summary>표로 보기</summary><table><thead><tr><th id="th"></th><th>글자</th><th>단어</th><th>줄</th><th>읽은 시간</th><th>단어/분</th></tr></thead><tbody id="rows"></tbody></table></details>
+<section id="papers" hidden><h2>읽은 논문</h2><table><thead><tr><th>제목</th><th>진행</th><th>메모</th><th>읽은 시간</th><th>마지막</th></tr></thead><tbody id="prows"></tbody></table></section>
+<button id="csv">CSV로 저장</button>
+</main><script type="module" src="stats.js"></script></body></html>
