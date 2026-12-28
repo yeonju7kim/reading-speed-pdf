@@ -15,3 +15,4 @@ svg text { font-size:12px; fill:var(--soft); font-variant-numeric:tabular-nums; 
 table { border-collapse:collapse; width:100%; margin-top:8px; font-variant-numeric:tabular-nums; } th,td { text-align:right; padding:6px 8px; border-bottom:1px solid #e9eeee; } th { color:var(--soft); font-weight:500; } th:first-child,td:first-child { text-align:left; }
 h2 { font-size:17px; margin:28px 0 0; } #papers td:first-child { max-width:380px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #papers a { color:var(--go); } #csv { margin-top:20px; }
 main > p a { color:var(--go); }
+.top { display:flex; gap:14px; align-items:center; margin-top:0; } #back { background:var(--go); border-color:var(--go); color:#fff; } #back:hover { background:#084d43; }

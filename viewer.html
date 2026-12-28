@@ -15,6 +15,7 @@
   <span id="title"></span>
   <button id="goto" hidden></button>
   <button id="memo" hidden>메모 (M)</button>
+  <button id="pen" hidden>하이라이트 (H)</button>
   <span class="group modes" role="group" aria-label="재는 방식">
     <button id="mLine">줄 클릭</button><button id="mDrag">드래그</button>
   </span>
@@ -33,6 +34,7 @@
     <div id="empty" lang="ko">
       <div id="msg" hidden><p id="message"></p><button id="action" hidden></button></div>
       <div id="home" hidden>
+        <button id="resume" hidden>← 읽던 논문으로 돌아가기 (Esc)</button>
         <section id="papers" hidden><h2>이어 읽기</h2><ol class="rows" id="plist"></ol></section>
         <section>
           <h2>읽을 논문</h2>
@@ -52,7 +54,7 @@
       <p class="sub"><b id="cpm">–</b> 글자/분</p>
       <p class="detail" id="detail"></p>
       <button id="finish" hidden>여기까지 읽음 (Enter)</button>
-      <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
+      <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>H 이 줄 하이라이트 (다시 누르면 지우기)<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
     </section>
     <section id="doc" hidden><div class="track"><i id="fillbar"></i></div><p id="left"></p>
       <p class="row"><select id="savecat" aria-label="읽을 논문에 저장"></select><a id="original" hidden>원본 보기</a></p></section>
@@ -64,9 +66,11 @@
     </dl>
     <p class="amount" id="amount"></p>
     <div class="pair"><a class="wide" href="viewer.html">논문 목록</a><a class="wide" id="stats" href="stats.html" target="_blank">시간별 기록</a></div>
-    <fieldset id="colors"><legend>하이라이트 색</legend></fieldset>
+    <fieldset class="colors" id="colors"><legend>읽는 줄 색</legend></fieldset>
+    <fieldset class="colors" id="pencolors"><legend>하이라이트 색</legend></fieldset>
     <label class="opt"><input type="checkbox" id="auto"> arXiv PDF를 항상 여기서 열기</label>
-    <section id="notes" hidden><div class="listhead"><h2>메모</h2><button id="copynotes">모두 복사</button></div><ol id="nlist"></ol></section>
+    <section id="notes" hidden><div class="listhead"><h2>메모</h2><button id="copynotes">모두 복사</button></div><ol class="nlist" id="nlist"></ol></section>
+    <section id="pens" hidden><div class="listhead"><h2>하이라이트</h2><button id="copypens">모두 복사</button></div><ol class="nlist" id="hlist"></ol></section>
     <div class="listhead"><h2>기록</h2><button id="clear" hidden>모두 지우기</button></div>
     <ol id="list"></ol>
   </aside>

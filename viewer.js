@@ -72,10 +72,11 @@ async function openData(data, name, source = "") {
   $("pages").textContent = `/ ${pdf.numPages}`;
   $("page").value = 1;
   $("nav").hidden = false;
-  $("empty").hidden = true;
-  $("memo").hidden = false;
+  $("empty").hidden = $("home").hidden = $("resume").hidden = true;
+  $("memo").hidden = $("pen").hidden = false;
   idle();
   const url = source || "";
+  linkStats(url);
   doc = { key: url ? paperKey(url) : "fp:" + pdf.fingerprints[0], url, pages: pdf.numPages, words: null, body: 0 };
   render();
   await study(pdf, doc, name, () => task === mine);
@@ -422,6 +423,7 @@ function savePlace(at) {
 }
 
 async function goPlace() {
+  closeHome();
   const p = doc?.place;
   if (!p || run) return;
   const mine = doc;
@@ -567,8 +569,10 @@ $("container").addEventListener("pointermove", (e) => { if (mode === "line" && !
 $("finish").onclick = (e) => { e.currentTarget.blur(); endLines(); };
 addEventListener("keydown", (e) => {
   if (e.target.closest("input, button, select, textarea") || e.isComposing) return;
+  if (doc && !$("home").hidden) { if (e.key === "Escape") { e.preventDefault(); closeHome(); } return; }
   // 한글 자판이어도 되도록 글자 대신 키 위치로 확인한다.
   if (e.code === "KeyM" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); memo(); return; }
+  if (e.code === "KeyH" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); if (!e.repeat) togglePen(); return; }
   if (!run && rest) {
     if (e.key === "Escape") { cancelLines(); idle(); }
     if (e.key === " " || e.key === "ArrowDown") { e.preventDefault(); if (!e.repeat) startLines(rest); }
@@ -603,14 +607,22 @@ function rectOf(n) {
   return l && P ? { left: P.left + l.x0 * P.width, top: P.top + l.y0 * P.height, bottom: P.top + l.y1 * P.height } : null;
 }
 
-// 읽는 중이면 지금 하이라이트된 줄에, 아니면 마우스가 가리키는 줄에 단다. 쓰는 동안 시간은 멈춘다.
-function memo() {
+// 읽는 중이면 지금 읽는 줄, 아니면 마우스가 가리키는 줄. 메모와 하이라이트가 함께 쓴다.
+function currentLines() {
+  if (!$("empty").hidden) return null;
   const at = run?.cur || (rest?.free && hovered) || rest || hovered;
-  if (!at || !linesOf(at.page)?.[at.i]) { $("state").textContent = "메모할 줄에 마우스를 올리고 M을 누르세요"; return; }
-  const end = at.end ?? at.i;
+  return at && linesOf(at.page)?.[at.i] ? { page: at.page, i: at.i, end: at.end ?? at.i } : null;
+}
+const quoteOf = ({ page, i, end }) => linesOf(page).slice(i, end + 1).map((l) => l.text.trim()).join("\n").replace(/([A-Za-z])-\n(?=[a-z])/g, "$1").replace(/\s+/g, " ");
+
+// 쓰는 동안 시간은 멈춘다.
+function memo() {
+  const at = currentLines();
+  if (!at) { $("state").textContent = "메모할 줄에 마우스를 올리고 M을 누르세요"; return; }
+  const { end } = at;
   openEditor(notes.find((n) => n.page === at.page && n.i >= at.i && n.i <= end) || {
     id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, page: at.page, i: at.i, end,
-    quote: linesOf(at.page).slice(at.i, end + 1).map((l) => l.text.trim()).join("\n").replace(/([A-Za-z])-\n(?=[a-z])/g, "$1").replace(/\s+/g, " "), text: "",
+    quote: quoteOf(at), text: "",
   });
 }
 function openEditor(n) {
@@ -648,13 +660,52 @@ $("text").onkeydown = (e) => {
 };
 $("delnote").onclick = () => { const { id } = editing; closeEditor(); chrome.storage.local.remove("note:" + id); };
 $("memo").onclick = memo;
-$("copynotes").onclick = async () => {
-  await navigator.clipboard.writeText([docTitle, doc.url, ...notes.map((n) => `\n[${n.page}쪽] ${n.quote}\n→ ${n.text}`)].filter(Boolean).join("\n"));
-  $("copynotes").textContent = "복사했어요";
-  setTimeout(() => { $("copynotes").textContent = "모두 복사"; }, 1500);
-};
+async function copyAll(button, items) {
+  await navigator.clipboard.writeText([docTitle, doc.url, ...items].filter(Boolean).join("\n"));
+  button.textContent = "복사했어요";
+  setTimeout(() => { button.textContent = "모두 복사"; }, 1500);
+}
+$("copynotes").onclick = () => copyAll($("copynotes"), notes.map((n) => `\n[${n.page}쪽] ${n.quote}\n→ ${n.text}`));
+
+// ── 하이라이트 ───────────────────────────────────────────
+let pens = [];       // 지금 논문에 칠해 둔 하이라이트
+let penColor = "";
+
+// 지금 줄이 모두 칠해져 있으면 지우고, 아니면 칠한다. 읽는 시간은 멈추지 않는다.
+async function togglePen() {
+  const at = currentLines();
+  if (!at) { $("state").textContent = "하이라이트할 줄에 마우스를 올리고 H를 누르세요"; return; }
+  const near = pens.filter((p) => p.page === at.page && p.i <= at.end && p.end >= at.i);
+  let full = true;
+  for (let i = at.i; i <= at.end; i++) full &&= near.some((p) => p.i <= i && p.end >= i);
+  // 칠할 때는 새 하이라이트에 완전히 덮이는 것만 치운다.
+  const gone = full ? near : near.filter((p) => p.i >= at.i && p.end <= at.end);
+  const added = full ? null : { id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, ...at, quote: quoteOf(at), color: penColor, at: Date.now() };
+  pens = pens.filter((p) => !gone.includes(p));
+  if (added) pens.push(added);
+  drawPens(at.page);
+  if (added) await chrome.storage.local.set({ ["hl:" + added.id]: added });
+  if (gone.length) await chrome.storage.local.remove(gone.map((p) => "hl:" + p.id));
+}
+function drawPens(page) {
+  const div = pageDiv(page), ls = linesOf(page);
+  if (!div || !ls) return;
+  for (const el of div.querySelectorAll(".pen")) el.remove();
+  const colors = new Map(); // 겹친 줄은 나중에 칠한 색으로 한 번만 그린다
+  for (const p of pens.filter((p) => p.page === page).sort((a, b) => a.at - b.at)) {
+    for (let i = p.i; i <= Math.min(p.end, ls.length - 1); i++) colors.set(i, p.color);
+  }
+  for (const [i, color] of colors) {
+    const el = Object.assign(document.createElement("div"), { className: "pen" });
+    el.style.background = color;
+    mark(el, { page, i });
+  }
+}
+$("pen").onclick = togglePen;
+$("copypens").onclick = () => copyAll($("copypens"), pens.map((p) => `\n[${p.page}쪽] ${p.quote}`));
 
 function pinNotes(page) {
+  drawPens(page);
   const div = pageDiv(page), ls = linesOf(page);
   if (!div || !ls) return;
   for (const el of div.querySelectorAll(".noted, .pin")) el.remove();
@@ -669,6 +720,7 @@ function pinNotes(page) {
   }
 }
 async function goNote(n) {
+  closeHome();
   await waitLines(n.page);
   const r = rectOf(n), b = $("container").getBoundingClientRect();
   if (r) $("container").scrollBy({ top: r.top - b.top - b.height * 0.3, behavior: "smooth" });
@@ -696,7 +748,7 @@ const average = (rs) => {
 };
 
 async function render() {
-  const { records: rs, papers, list, notes: allNotes, cats } = await loadAll();
+  const { records: rs, papers, list, notes: allNotes, pens: allPens, cats } = await loadAll();
   const runs = focusRuns(rs), t0 = new Date().setHours(0, 0, 0, 0), cur = runs.at(-1);
   $("streak").textContent = cur && (run || Date.now() - cur.to < FOCUS_GAP * 1000) && Date.now() - cur.to < 6e5 ? minutes((cur.to - cur.from) / 1000) : "–";
   $("longest").textContent = minutes(longest(runs, t0, Date.now()));
@@ -709,6 +761,7 @@ async function render() {
   $("savecat").replaceChildren(new Option(inList ? "목록에서 빼기" : "읽을 논문에 저장", ""), ...cats.map((c) => new Option(c, "=" + c)), new Option("+ 새 카테고리", "+"));
   $("savecat").value = inList ? "=" + inList.cat : "";
   notes = doc ? allNotes.filter((n) => n.key === doc.key) : [];
+  pens = doc ? allPens.filter((p) => p.key === doc.key) : [];
   for (const div of $("viewer").querySelectorAll(".page")) pinNotes(+div.dataset.pageNumber);
   $("notes").hidden = !notes.length;
   $("nlist").replaceChildren(...notes.map((n) => {
@@ -716,6 +769,18 @@ async function render() {
     s.textContent = n.page + "쪽";
     b.append(s, n.text);
     b.onclick = () => goNote(n);
+    li.append(b);
+    return li;
+  }));
+  $("pens").hidden = !pens.length;
+  $("hlist").replaceChildren(...pens.map((p) => {
+    const li = document.createElement("li"), b = document.createElement("button"), c = document.createElement("i"), s = document.createElement("small");
+    c.className = "swatch";
+    c.style.background = p.color;
+    s.textContent = p.page + "쪽";
+    b.append(c, s, p.quote.length > 90 ? p.quote.slice(0, 90) + "…" : p.quote);
+    b.title = p.quote;
+    b.onclick = () => goNote(p);
     li.append(b);
     return li;
   }));
@@ -793,6 +858,49 @@ function renderHome(papers, list, notes, cats) {
   }));
   $("lempty").textContent = shown.length ? "" : "아직 저장한 논문이 없어요.";
 }
+// 논문을 읽다가 목록을 보면 논문은 그대로 두고 그 위에 띄운다. 뒤로 가기로도 돌아온다.
+function showHome(on) {
+  if (on) {
+    cancelDrag();
+    closeEditor();
+    if (run) takeBreak();
+    hoverEl.remove();
+    $("msg").hidden = true;
+  }
+  $("resume").hidden = !on;
+  $("empty").hidden = $("home").hidden = !on;
+}
+function closeHome() {
+  if (!doc || $("home").hidden) return;
+  showHome(false);
+  if (history.state?.home) history.back();
+}
+for (const a of document.querySelectorAll('a[href="viewer.html"]')) a.addEventListener("click", (e) => {
+  if (!doc || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  a.blur();
+  if (!$("home").hidden) return;
+  history.pushState({ home: true }, "");
+  showHome(true);
+});
+$("resume").onclick = closeHome;
+addEventListener("popstate", (e) => { if (doc) showHome(!!e.state?.home); });
+
+// 기록 화면에서 이 탭으로 돌아올 수 있게 이름표를 넘긴다.
+const viewerId = crypto.randomUUID();
+function linkStats(url) { $("stats").href = "stats.html?" + new URLSearchParams({ from: viewerId, file: url }); }
+linkStats("");
+chrome.runtime.onMessage.addListener((m, _, reply) => {
+  if (m?.focusViewer !== viewerId) return;
+  (async () => {
+    const me = await chrome.tabs.getCurrent();
+    await chrome.tabs.update(me.id, { active: true });
+    await chrome.windows.update(me.windowId, { focused: true });
+    reply(true);
+  })().catch(() => reply(false));
+  return true;
+});
+
 async function askCat(old = "") {
   const name = prompt(old ? "카테고리의 새 이름" : "새 카테고리 이름", old)?.trim().slice(0, 40);
   if (!name) return "";
@@ -818,7 +926,7 @@ $("savecat").onchange = async (e) => {
 };
 
 $("clear").onclick = () => { if (confirm("기록을 모두 지울까요? 되돌릴 수 없어요.")) erase(); };
-chrome.storage.onChanged.addListener((c) => { if (Object.keys(c).some((k) => /^(records$|cats$|live:|paper:|list:|note:)/.test(k))) render(); });
+chrome.storage.onChanged.addListener((c) => { if (Object.keys(c).some((k) => /^(records$|cats$|live:|paper:|list:|note:|hl:)/.test(k))) render(); });
 setInterval(render, 30000);
 await render();
 
@@ -837,18 +945,23 @@ $("panel").onclick = () => {
 };
 
 const COLORS = { "노랑": "#ffe27a", "연두": "#c9efa6", "하늘": "#b5e0ff", "분홍": "#ffcade", "살구": "#ffd3a8" };
-function setColor(c) {
-  document.documentElement.style.setProperty("--hl", c);
-  for (const b of $("colors").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === c);
+// 색 단추를 만들고 저장해 둔 색을 고른다.
+async function palette(id, key, fallback, apply) {
+  const pick = (c) => {
+    apply(c);
+    for (const b of $(id).querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === c);
+  };
+  for (const [name, c] of Object.entries(COLORS)) {
+    const b = document.createElement("button");
+    b.value = c; b.title = name; b.style.background = c;
+    b.setAttribute("aria-label", name);
+    b.onclick = () => { pick(c); chrome.storage.local.set({ [key]: c }); };
+    $(id).append(b);
+  }
+  pick((await chrome.storage.local.get({ [key]: fallback }))[key]);
 }
-for (const [name, c] of Object.entries(COLORS)) {
-  const b = document.createElement("button");
-  b.value = c; b.title = name; b.style.background = c;
-  b.setAttribute("aria-label", name);
-  b.onclick = () => { setColor(c); chrome.storage.local.set({ color: c }); };
-  $("colors").append(b);
-}
-setColor((await chrome.storage.local.get({ color: COLORS["노랑"] })).color);
+await palette("colors", "color", COLORS["노랑"], (c) => document.documentElement.style.setProperty("--hl", c));
+await palette("pencolors", "penColor", COLORS["분홍"], (c) => { penColor = c; });
 
 $("auto").checked = (await chrome.storage.local.get({ arxivAuto: true })).arxivAuto;
 $("auto").onchange = (e) => chrome.storage.local.set({ arxivAuto: e.target.checked });

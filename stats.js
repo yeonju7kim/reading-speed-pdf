@@ -113,5 +113,14 @@ $("csv").onclick = () => {
   a.download = "읽기기록.csv"; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+// 이 화면을 연 뷰어 탭으로 돌아가고 이 탭은 닫는다. 그 탭이 없어졌으면 논문을 여기서 다시 연다.
+const params = new URLSearchParams(location.search);
+$("back").hidden = !params.has("from");
+$("back").onclick = async () => {
+  const found = await chrome.runtime.sendMessage({ focusViewer: params.get("from") }).catch(() => false);
+  if (found) { const me = await chrome.tabs.getCurrent(); await chrome.tabs.remove(me.id); return; }
+  const url = params.get("file");
+  location.href = url ? viewerLink({ url }) : "viewer.html";
+};
 chrome.storage.onChanged.addListener(render);
 render();

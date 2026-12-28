@@ -12,6 +12,7 @@ export async function loadAll() {
     papers: pick("paper:").sort((a, b) => b.at - a.at),   // 읽던 논문과 멈춘 곳
     list: pick("list:").sort((a, b) => b.at - a.at),      // 읽을 논문
     notes: pick("note:").sort((a, b) => a.page - b.page || a.i - b.i),
+    pens: pick("hl:").sort((a, b) => a.page - b.page || a.i - b.i), // 칠해 둔 하이라이트
     cats: s.cats || [BASIC],
   };
 }
