@@ -73,8 +73,7 @@ async function openData(data, name, source = "", handle = null) {
   if (task !== mine) return;
   docTitle = name;
   $("title").textContent = document.title = name;
-  $("original").hidden = !/^http/.test(source);
-  if (/^http/.test(source)) $("original").href = source + (/arxiv\.org\/pdf\//.test(source) ? "?original=1" : "");
+  setOriginal(source);
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
   old?.destroy();
@@ -186,6 +185,7 @@ const load = (url) => new Promise((ok, fail) => {
 
 async function openUrl(url) {
   const u = new URL(url);
+  setOriginal(url); // 접근 허용을 묻거나 불러오지 못했을 때도 돌아갈 수 있게 먼저 보여 준다.
   let name = u.pathname.split("/").pop() || u.hostname;
   try { name = decodeURIComponent(name); } catch { /* 그대로 쓴다 */ }
   if (u.protocol === "file:") {
@@ -209,6 +209,20 @@ async function openUrl(url) {
 }
 
 $("open").onclick = pickFile;
+let original = "";
+function setOriginal(url) { original = /^http/.test(url) ? url : ""; $("original").hidden = !original; }
+$("original").onclick = async () => {
+  const id = paperKey(original).match(/arxiv\.org(\/pdf\/.+)/)?.[1];
+  if (id) {
+    // 자동으로 여는 규칙이 다시 여기로 돌려보내지 않게, 이 탭에서는 이 논문을 그대로 둔다.
+    const tab = await chrome.tabs.getCurrent();
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [tab.id],
+      addRules: [{ id: tab.id, priority: 2, action: { type: "allow" }, condition: { urlFilter: id, requestDomains: ["arxiv.org"], tabIds: [tab.id], resourceTypes: ["main_frame"] } }],
+    });
+  }
+  location.href = original;
+};
 $("file").onchange = (e) => { openFile(e.target.files[0]); e.target.value = ""; };
 $("in").onclick = () => viewer.increaseScale();
 $("out").onclick = () => viewer.decreaseScale();

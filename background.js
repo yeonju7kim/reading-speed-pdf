@@ -21,7 +21,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   });
 });
 
-// arXiv PDF 주소로 가면 뷰어로 바로 연다. 주소 뒤에 ?original=1 이 붙으면(원본 보기) 그대로 둔다.
+// arXiv PDF 주소로 가면 뷰어로 바로 연다. 뷰어의 ‘원래 PDF로’로 간 탭은 그 논문만 그대로 둔다(viewer.js).
 async function applyArxiv() {
   const { arxivAuto } = await chrome.storage.local.get({ arxivAuto: true });
   await chrome.declarativeNetRequest.updateDynamicRules({
