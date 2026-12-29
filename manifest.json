@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PDF 읽기속도 측정",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "PDF 논문을 한 줄씩 넘기며 읽고, 속도와 집중 시간, 멈춘 곳, 메모, 하이라이트, 읽을 논문 목록을 남깁니다.",
   "minimum_chrome_version": "120",
   "icons": {
@@ -30,7 +30,21 @@
   "host_permissions": [
     "file:///*",
     "https://arxiv.org/*",
-    "https://www.arxiv.org/*"
+    "https://www.arxiv.org/*",
+    "https://aclanthology.org/*",
+    "https://*.neurips.cc/*",
+    "https://papers.nips.cc/*",
+    "https://openreview.net/*",
+    "https://proceedings.iclr.cc/*",
+    "https://proceedings.mlr.press/*",
+    "https://raw.githubusercontent.com/*",
+    "https://openaccess.thecvf.com/*",
+    "https://www.ecva.net/*",
+    "https://*.jmlr.org/*",
+    "https://ojs.aaai.org/*",
+    "https://*.ijcai.org/*",
+    "https://www.isca-archive.org/*",
+    "https://www.biorxiv.org/*"
   ],
   "optional_host_permissions": [
     "https://*/*",

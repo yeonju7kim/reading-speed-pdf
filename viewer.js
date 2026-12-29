@@ -74,6 +74,7 @@ async function openData(data, name, source = "", handle = null) {
   docTitle = name;
   $("title").textContent = document.title = name;
   setOriginal(source);
+  showBar(); hideBar(2000); // 막대가 어디 있는지 알 수 있게 잠깐 보여 준다
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
   old?.destroy();
@@ -174,9 +175,12 @@ async function openLocal(key, clicked) {
 }
 
 // file:// 주소는 fetch로 읽을 수 없어 XHR을 쓴다.
-const load = (url) => new Promise((ok, fail) => {
+// 접속 확인이나 로그인을 거친 사이트에서도 열리게 쿠키를 함께 보낸다. 그래서 막히는 곳은 쿠키 없이 다시 받는다.
+const load = (url) => get(url, true).catch((e) => (e.message === "network" ? get(url, false) : Promise.reject(e)));
+const get = (url, cookies) => new Promise((ok, fail) => {
   const x = new XMLHttpRequest();
   x.open("GET", url);
+  x.withCredentials = cookies;
   x.responseType = "arraybuffer";
   x.onload = () => (x.response?.byteLength && (x.status === 200 || x.status === 0) ? ok(new Uint8Array(x.response)) : fail(new Error("HTTP " + x.status)));
   x.onerror = () => fail(new Error("network"));
@@ -207,6 +211,25 @@ async function openUrl(url) {
     say("PDF를 불러오지 못했어요. 파일을 내려받아 여기에 끌어다 놓으세요.");
   }
 }
+
+// ── 위쪽 막대 ─────────────────────────────────────────────
+const bar = document.querySelector("header");
+let barTimer = 0;
+function hideBar(ms) {
+  if (barTimer) return;
+  barTimer = setTimeout(() => {
+    barTimer = 0;
+    if (bar.querySelector("select:open")) return hideBar(300); // 고르는 중에는 기다린다
+    if (document.activeElement.matches("header select")) document.activeElement.blur(); // 고르지 않고 닫으면 초점이 남는다
+    bar.classList.remove("show");
+  }, ms);
+}
+function showBar() { clearTimeout(barTimer); barTimer = 0; bar.classList.add("show"); }
+addEventListener("mousemove", (e) => {
+  const shown = bar.classList.contains("show");
+  if (e.clientY <= (shown ? bar.offsetHeight + 8 : 16)) { if (shown || !e.buttons) showBar(); } else if (shown) hideBar(300);
+});
+document.documentElement.addEventListener("mouseleave", () => hideBar(800));
 
 $("open").onclick = pickFile;
 let original = "";

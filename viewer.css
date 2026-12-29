@@ -8,6 +8,10 @@ button:hover { background:#f0f3f3; }
 header :focus-visible, aside :focus-visible, #empty :focus-visible { outline:2px solid var(--go); outline-offset:1px; }
 #containerheader :focus-visible, aside :focus-visible, #empty :focus-visible { outline:none; }
 header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); }
+/* 논문을 읽는 동안에는 위쪽 막대를 숨기고, 마우스를 맨 위로 올리면 겹쳐서 보여 준다. */
+body:has(#empty[hidden]) header { position:fixed; inset:0 0 auto; z-index:90; background:var(--paper); box-shadow:0 4px 14px rgb(29 42 47 / .12); transition:transform .15s; }
+body:has(#empty[hidden]) header:not(.show, :has(:focus-visible)) { transform:translateY(-110%); }
+@media (prefers-reduced-motion:reduce) { header { transition:none !important; } }
 #title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--soft); }
 .group { display:flex; align-items:center; gap:6px; white-space:nowrap; }
 #page { width:46px; font:inherit; text-align:right; padding:3px 6px; border:1px solid var(--line); border-radius:6px; }
