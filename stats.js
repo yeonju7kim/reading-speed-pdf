@@ -5,11 +5,11 @@ const UNIT = { chars: "글자", words: "단어", lines: "줄" };
 const view = { period: "day", metric: "chars", at: midnight(new Date()) };
 function midnight(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 const time = (s) => { s = Math.round(s); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${s % 60}초` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`; };
-const wpm = (b) => (b.seconds ? num(b.words / b.seconds * 60) : "–");
+const wpm = (b) => (b.ownSeconds ? num(b.ownWords / b.ownSeconds * 60) : "–"); // 소리로 들은 것은 속도에서 뺀다
 
 function buckets() {
   const y = view.at.getFullYear(), m = view.at.getMonth(), d = view.at.getDate();
-  const mk = (a, b, label, name) => ({ from: +a, to: +b, label, name, chars: 0, words: 0, lines: 0, seconds: 0 });
+  const mk = (a, b, label, name) => ({ from: +a, to: +b, label, name, chars: 0, words: 0, lines: 0, seconds: 0, ownWords: 0, ownSeconds: 0 });
   if (view.period === "day") return Array.from({ length: 24 }, (_, h) => mk(new Date(y, m, d, h), new Date(y, m, d, h + 1), String(h), `${h}시~${h + 1}시`));
   return Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => mk(new Date(y, m, i + 1), new Date(y, m, i + 2), String(i + 1), `${m + 1}월 ${i + 1}일`));
 }
@@ -24,6 +24,7 @@ function fill(bs, records) {
     for (const b of bs) {
       const part = (Math.min(end, b.to) - Math.max(start, b.from)) / (end - start);
       if (part > 0) for (const k of ["chars", "words", "lines", "seconds"]) b[k] += (r[k] || 0) * part;
+      if (part > 0 && !r.tts) { b.ownWords += r.words * part; b.ownSeconds += r.seconds * part; }
     }
   }
   return missing;
@@ -70,7 +71,7 @@ async function render() {
   for (const id of ["period", "metric"]) for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === view[id]);
   $("range").textContent = view.at.toLocaleDateString("ko-KR", day ? { month: "long", day: "numeric", weekday: "short" } : { year: "numeric", month: "long" });
   $("next").disabled = bs.at(-1).to > +now;
-  const t = bs.reduce((a, b) => { for (const k of ["chars", "words", "lines", "seconds"]) a[k] += b[k]; return a; }, { chars: 0, words: 0, lines: 0, seconds: 0 });
+  const t = bs.reduce((a, b) => { for (const k in a) a[k] += b[k]; return a; }, { chars: 0, words: 0, lines: 0, seconds: 0, ownWords: 0, ownSeconds: 0 });
   $("tiles").replaceChildren(...[["글자", num(t.chars)], ["단어", num(t.words)], ["줄", num(t.lines)], ["읽은 시간", time(t.seconds)], ["평균 단어/분", wpm(t)], ["최장 연속 집중", minutes(longest(focusRuns(all), bs[0].from, bs.at(-1).to))]].map(([a, b]) => {
     const d = document.createElement("div"), s = document.createElement("span"), v = document.createElement("b");
     s.textContent = a; v.textContent = b; d.append(s, v); return d;
@@ -107,9 +108,9 @@ $("prev").onclick = () => move(-1);
 $("next").onclick = () => move(1);
 $("csv").onclick = () => {
   const q = (s) => { s = String(s); return `"${(/^[=+\-@]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-  const rows = all.map((r) => [q(new Date(r.at).toLocaleString("sv-SE")), q(r.title), q(r.url || ""), r.chars, r.words, r.lines ?? "", r.seconds.toFixed(1), Math.round(r.words / r.seconds * 60)].join(","));
+  const rows = all.map((r) => [q(new Date(r.at).toLocaleString("sv-SE")), q(r.title), q(r.url || ""), r.chars, r.words, r.lines ?? "", r.seconds.toFixed(1), Math.round(r.words / r.seconds * 60), r.tts ? "소리" : "눈"].join(","));
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["\ufeff끝난 시각,문서,링크,글자,단어,줄,초,단어/분\r\n" + rows.join("\r\n")], { type: "text/csv" }));
+  a.href = URL.createObjectURL(new Blob(["\ufeff끝난 시각,문서,링크,글자,단어,줄,초,단어/분,방식\r\n" + rows.join("\r\n")], { type: "text/csv" }));
   a.download = "읽기기록.csv"; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };

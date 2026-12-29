@@ -16,6 +16,8 @@
   <button id="goto" hidden></button>
   <button id="memo" hidden>메모 (M)</button>
   <button id="pen" hidden>하이라이트 (H)</button>
+  <button id="speak" aria-pressed="false" hidden>소리로 듣기 (S)</button>
+  <select id="rate" aria-label="말하는 속도" title="말하는 속도 ( , 느리게  . 빠르게 )" hidden></select>
   <span class="group modes" role="group" aria-label="재는 방식">
     <button id="mLine">줄 클릭</button><button id="mDrag">드래그</button>
   </span>
@@ -57,7 +59,7 @@
       <p class="sub"><b id="cpm">–</b> 글자/분</p>
       <p class="detail" id="detail"></p>
       <button id="finish" hidden>여기까지 읽음 (Enter)</button>
-      <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>H 이 줄 하이라이트 (다시 누르면 지우기)<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
+      <p class="keys" id="keys" hidden>클릭, Space, ↓ 다음으로<br>↑ 이전으로<br>Shift+클릭 그 줄로 건너뛰기<br>M 이 줄에 메모<br>H 이 줄 하이라이트 (다시 누르면 지우기)<br>S 소리로 듣기, 멈추기<br>, 말 느리게&nbsp; . 말 빠르게<br>Esc 취소하고 기록 지우기<br>넘길 때마다 자동으로 저장돼요</p>
     </section>
     <section id="doc" hidden><div class="track"><i id="fillbar"></i></div><p id="left"></p>
       <button id="markdone" hidden></button>
@@ -73,6 +75,7 @@
     <div class="pair"><a class="wide" href="viewer.html">논문 목록</a><a class="wide" id="stats" href="stats.html" target="_blank">시간별 기록</a></div>
     <fieldset class="colors" id="colors"><legend>읽는 줄 색</legend></fieldset>
     <fieldset class="colors" id="pencolors"><legend>하이라이트 색</legend></fieldset>
+    <fieldset id="tts"><legend>소리로 듣기</legend><select id="voice" aria-label="목소리"></select></fieldset>
     <label class="opt"><input type="checkbox" id="auto"> arXiv PDF를 항상 여기서 열기</label>
     <section id="notes" hidden><div class="listhead"><h2>메모</h2><button id="copynotes">모두 복사</button></div><ol class="nlist" id="nlist"></ol></section>
     <section id="pens" hidden><div class="listhead"><h2>하이라이트</h2><button id="copypens">모두 복사</button></div><ol class="nlist" id="hlist"></ol></section>

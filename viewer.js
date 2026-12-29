@@ -2,6 +2,15 @@ import * as pdfjsLib from "./lib/pdf.min.mjs";
 import { loadAll, focusRuns, longest, minutes, progress, viewerLink, FOCUS_GAP, BASIC, toPdfUrl, paperKey, addToList, addCat, exportAll, importAll } from "./shared.js";
 globalThis.pdfjsLib = pdfjsLib;
 const { EventBus, PDFViewer, PDFLinkService } = await import("./lib/pdf_viewer.mjs");
+// 소리로 듣는 동안 다른 탭을 봐도 다음 쪽이 그려지게 한다. 가려진 탭에서는 원래 멈춘다.
+const frame = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = (fn) => {
+  if (!document.hidden) return frame(fn);
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); fn(performance.now()); };
+  c.port2.postMessage(0);
+  return 0;
+};
 const lib = (p) => chrome.runtime.getURL("lib/" + p);
 pdfjsLib.GlobalWorkerOptions.workerSrc = lib("pdf.worker.min.mjs");
 
@@ -73,7 +82,7 @@ async function openData(data, name, source = "") {
   $("page").value = 1;
   $("nav").hidden = false;
   $("empty").hidden = $("home").hidden = $("resume").hidden = true;
-  $("memo").hidden = $("pen").hidden = false;
+  $("memo").hidden = $("pen").hidden = $("speak").hidden = $("rate").hidden = false;
   idle();
   const url = source || "";
   linkStats(url);
@@ -85,7 +94,7 @@ async function openData(data, name, source = "") {
 // 제목, 쪽별 단어 수, 본문이 끝나는 곳(참고문헌)을 알아내고, 지난번에 멈춘 곳이 있으면 거기로 간다.
 async function study(pdf, d, name, current) {
   const words = [];
-  let body = 0, bodyEnded = false, sum = 0, big = { h: 0, text: "" };
+  let all = "", body = 0, bodyEnded = false, sum = 0, big = { h: 0, text: "" };
   for (let n = 1; n <= pdf.numPages; n++) {
     const { items } = await (await pdf.getPage(n)).getTextContent();
     if (!current()) return;
@@ -100,6 +109,7 @@ async function study(pdf, d, name, current) {
     const ref = !bodyEnded && n > 1 ? text.search(/^\s*(\d+\.?\s*)?(references|bibliography|참고\s*문헌)\s*$/im) : -1;
     if (ref >= 0) { body = sum + count(text.slice(0, ref)).words; bodyEnded = true; }
     words.push(count(text).words);
+    if (n <= 3) { all += text; d.lang = langOf(all); fillVoices(); }
     sum += words.at(-1);
     if (n === 5 && !sum) $("state").textContent = "앞쪽에 글자 정보가 없어요. 스캔한 PDF라면 OCR을 거쳐야 잴 수 있어요.";
   }
@@ -265,15 +275,15 @@ const skipReason = (r, seconds) => {
   if (seconds < MIN_SECONDS || r.words < MIN_WORDS) return "너무 짧아서 기록하지 않았어요";
   return r.words / seconds * 60 > MAX_WPM ? "너무 빨라서 기록하지 않았어요" : "";
 };
-const entry = (id, at, r, seconds) => ({ id, at, title: docTitle, words: r.words, chars: r.chars, lines: r.lines, seconds, paper: doc?.key, url: doc?.url });
+const entry = (id, at, r, seconds, tts) => ({ ...(tts && { tts: true }), id, at, title: docTitle, words: r.words, chars: r.chars, lines: r.lines, seconds, paper: doc?.key, url: doc?.url });
 
-function finish(r, seconds, x, y, id = crypto.randomUUID(), at = Date.now()) {
+function finish(r, seconds, x, y, id = crypto.randomUUID(), at = Date.now(), tts = false) {
   show(r, seconds);
   const wpm = r.words / seconds * 60;
   const skip = skipReason(r, seconds);
   $("state").textContent = skip || "기록했어요";
   if (skip) { chrome.storage.local.remove("live:" + id); return; }
-  save(entry(id, at, r, seconds));
+  save(entry(id, at, r, seconds, tts));
   const pill = $("pill");
   pill.textContent = `${num(wpm)} 단어/분`;
   pill.hidden = false;
@@ -343,7 +353,8 @@ async function waitLines(n) {
     const l = linesOf(n);
     if (l) return l;
     if (t === 0) viewer.scrollPageIntoView({ pageNumber: n });
-    await new Promise((r) => setTimeout(r, 100));
+    if (document.hidden) viewer.update(); // 가려진 탭에서는 스크롤 이벤트가 오지 않는다
+    await new Promise((r) => { eventBus.on("textlayerrendered", r, { once: true }); setTimeout(r, 100); });
   }
   return [];
 }
@@ -380,6 +391,7 @@ function markGroup(g, resting) {
     mark(el, { page: g.page, i });
     marks.push(el);
   }
+  if (!resting) paintVoice();
 }
 
 // 같은 단에서 바로 아래로 이어지는 줄인가
@@ -387,14 +399,14 @@ const follows = (a, b) => b.mid > a.mid && b.x0 < a.x1 && b.x1 > a.x0;
 
 // at에서 시작해 한 번에 읽을 줄들을 묶는다. 단이나 쪽을 넘어가면 끊는다.
 function groupAt({ page, i }) {
-  const ls = linesOf(page);
+  const ls = linesOf(page), by = speaking ? "p" : unit; // 소리는 문단씩 읽어야 말이 끊기지 않는다
   const pitches = ls.slice(1).map((l, k) => (follows(ls[k], l) ? l.mid - ls[k].mid : 0)).filter(Boolean).sort((a, b) => a - b);
   const pitch = pitches[pitches.length >> 1] || 1;
   let end = i, right = ls[i].x1;
   while (end + 1 < ls.length) {
     const a = ls[end], b = ls[end + 1];
     if (!follows(a, b)) break;
-    if (unit !== "p") { if (end - i + 1 >= +unit) break; } else {
+    if (by !== "p") { if (end - i + 1 >= +by) break; } else {
       const wide = right - a.x0;
       if (b.mid - a.mid > pitch * 1.35) break;            // 문단 사이 간격, 제목
       if (end > i && b.x0 - a.x0 > 0.012 && b.x0 - a.x0 < 0.06) break; // 첫 줄 들여쓰기
@@ -464,22 +476,23 @@ function paint() {
 }
 
 function reveal(force) {
-  const box = $("container"), b = box.getBoundingClientRect(), m = marks[0].getBoundingClientRect();
-  const y = (m.top - b.top) / b.height, bottom = (marks.at(-1).getBoundingClientRect().bottom - b.top) / b.height;
-  if (force || y < 0.08 || y > 0.65 || (bottom > 0.95 && y > 0.3)) box.scrollBy({ top: m.top - b.top - b.height * 0.3, behavior: "smooth" });
+  const box = $("container"), b = box.getBoundingClientRect(), on = marks.filter((el) => !el.classList.contains("rest")), look = on.length ? on : marks, m = look[0].getBoundingClientRect();
+  const y = (m.top - b.top) / b.height, bottom = (look.at(-1).getBoundingClientRect().bottom - b.top) / b.height;
+  if (force || y < 0.08 || y > 0.65 || (bottom > 0.95 && y > 0.3)) box.scrollBy({ top: m.top - b.top - b.height * 0.3, behavior: document.hidden ? "auto" : "smooth" });
 }
 
 function startLines(at) {
   $("pill").hidden = true;
   rest = null;
   const t = performance.now();
-  run = { id: crypto.randomUUID(), start: t, last: t, lastAt: Date.now(), done: [], cur: at.end === undefined ? groupAt(at) : at };
+  run = { id: crypto.randomUUID(), start: t, last: t, lastAt: Date.now(), done: [], tts: speaking, cur: at.end === undefined ? groupAt(at) : at };
   hoverEl.remove();
   document.body.classList.add("reading");
   $("state").textContent = "읽는 중";
   $("finish").hidden = $("keys").hidden = false;
   paint();
   savePlace(run.cur);
+  speakCur();
 }
 
 async function step(to) {
@@ -499,7 +512,10 @@ async function step(to) {
     run.cur = groupAt(next);
     paint();
     checkpoint();
+    const before = doc.place?.done;
     savePlace(run.cur);
+    if (speaking && before === false && doc.place.done) { takeBreak(); $("state").textContent = "본문을 다 들었어요. 참고문헌 앞에서 멈췄어요"; return; }
+    speakCur();
   } finally { busy = false; }
 }
 
@@ -515,10 +531,12 @@ async function back() {
     paint();
     checkpoint();
     savePlace(run.cur);
+    speakCur();
   } finally { busy = false; }
 }
 
 function stopLines() {
+  quiet();
   run = null;
   clearMarks();
   document.body.classList.remove("reading");
@@ -537,25 +555,25 @@ function endLines(now = performance.now()) {
   const m = marks.at(-1).getBoundingClientRect(), { id } = run;
   const r = total([...run.done, run.cur]);
   const seconds = (now - run.start) / 1000;
-  const { cur } = run;
+  const { cur, tts } = run;
   stopLines();
   savePlace({ page: cur.page, i: cur.end + 1 });
-  finish(r, seconds, m.left, m.bottom + 8, id);
+  finish(r, seconds, m.left, m.bottom + 8, id, Date.now(), tts);
 }
 
 // 넘길 때마다 저장해 두어, 탭을 그냥 닫아도 마지막으로 넘긴 곳까지 남는다.
 function checkpoint() {
   const key = "live:" + run.id, r = total(run.done), seconds = (run.last - run.start) / 1000;
   if (skipReason(r, seconds)) chrome.storage.local.remove(key);
-  else chrome.storage.local.set({ [key]: entry(run.id, run.lastAt, r, seconds) });
+  else chrome.storage.local.set({ [key]: entry(run.id, run.lastAt, r, seconds, run.tts) });
 }
 
 // 마지막으로 넘긴 곳까지 저장하고 쉰다. Space나 클릭으로 같은 자리에서 다시 시작한다.
 function takeBreak() {
-  const { id, cur, lastAt, done } = run, r = total(done), seconds = (run.last - run.start) / 1000;
+  const { id, cur, lastAt, done, tts } = run, r = total(done), seconds = (run.last - run.start) / 1000;
   const m = marks.at(-1).getBoundingClientRect();
   stopLines();
-  if (done.length) finish(r, seconds, m.left, m.bottom + 8, id, lastAt); else show(null);
+  if (done.length) finish(r, seconds, m.left, m.bottom + 8, id, lastAt, tts); else show(null);
   $("state").textContent = done.length && !skipReason(r, seconds) ? "쉬는 중이라 여기까지 저장했어요. Space를 누르면 이어서 읽어요" : "쉬는 중이에요. Space를 누르면 이어서 읽어요";
   rest = cur;
   markGroup(cur, true);
@@ -587,6 +605,12 @@ addEventListener("keydown", (e) => {
   // 한글 자판이어도 되도록 글자 대신 키 위치로 확인한다.
   if (e.code === "KeyM" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); memo(); return; }
   if (e.code === "KeyH" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); if (!e.repeat) togglePen(); return; }
+  if (e.code === "KeyS" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); if (!e.repeat) toggleSpeech(currentLines()); return; }
+  if ((e.code === "Comma" || e.code === "Period") && !e.ctrlKey && !e.metaKey && !e.altKey && doc) {
+    e.preventDefault();
+    setRate(RATES[RATES.indexOf(ttsRate) + (e.code === "Period" ? 1 : -1)]);
+    return;
+  }
   if (!run && rest) {
     if (e.key === "Escape") { cancelLines(); idle(); }
     if (e.key === " " || e.key === "ArrowDown") { e.preventDefault(); if (!e.repeat) startLines(rest); }
@@ -605,10 +629,132 @@ function unpause() {
   const gap = performance.now() - run.pausedAt;
   run.start += gap; run.last += gap; run.pausedAt = 0;
   // 오래 자리를 비웠으면 기록을 나누어, 시간별 기록에 실제 읽은 시간대로 남게 한다.
-  if (gap > IDLE_SECONDS * 1000 && run.done.length) { const { cur } = run; takeBreak(); startLines(cur); }
+  if (gap > IDLE_SECONDS * 1000 && run.done.length) { const { cur } = run, on = speaking; takeBreak(); speaking = on; speechButton(); startLines(cur); }
 }
-addEventListener("blur", pause);
+addEventListener("blur", () => { if (!speaking) pause(); }); // 소리로 들을 때는 다른 창을 봐도 이어진다
 addEventListener("focus", unpause);
+
+// ── 소리로 듣기 ─────────────────────────────────────────
+// 문단을 다 읽으면 다음 문단으로 넘긴다. Space로 건너뛰고 ↑로 되돌아간다.
+let speaking = false, turn = 0, partNow = 0;
+let voiced = null; // 지금 말하고 있는 줄들 { page, i, end }
+let { ttsRate, ttsVoice } = await chrome.storage.local.get({ ttsRate: "1", ttsVoice: {} }); // ttsVoice = { 언어: 목소리 이름 }
+const synth = window.speechSynthesis;
+const langOf = (text) => ((text.match(/[가-힣]/g) || []).length > (text.match(/\p{L}/gu) || []).length * 0.2 ? "ko" : "en");
+const voicesFor = (lang) => synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
+// 온라인 목소리는 글이 외부로 나가므로 직접 골랐을 때만 쓴다.
+function voiceFor(lang) {
+  const vs = voicesFor(lang);
+  return vs.find((v) => v.name === ttsVoice[lang]) || vs.find((v) => v.localService && v.lang.replace("_", "-") === "en-US") || vs.find((v) => v.localService);
+}
+function fillVoices() {
+  const lang = doc?.lang || "en", vs = voicesFor(lang), now = voiceFor(lang);
+  $("voice").replaceChildren(...(now ? [] : [new Option(vs.length ? "목소리 고르기" : "목소리 없음", "")]), ...vs.map((v) => new Option(v.name.replace(/^Microsoft /, "") + (v.localService ? "" : " (온라인)"), v.name)));
+  $("voice").value = now?.name || "";
+  $("voice").title = "온라인 목소리를 고르면 읽는 글이 그 음성 서비스로 전송돼요";
+}
+synth.addEventListener("voiceschanged", fillVoices);
+fillVoices();
+const RATES = ["0.6", "0.8", "1", "1.2", "1.4", "1.6", "1.8", "2", "2.5", "3"];
+$("rate").append(...RATES.map((r) => new Option(r + "배속", r)));
+$("rate").value = ttsRate;
+function setRate(r) {
+  if (!r || r === ttsRate) return;
+  $("rate").value = ttsRate = r;
+  chrome.storage.local.set({ ttsRate });
+  speakCur(partNow); // 말하던 문장부터 새 속도로
+}
+$("rate").onchange = (e) => { setRate(e.target.value); e.target.blur(); };
+$("voice").onchange = (e) => {
+  if (e.target.value) { ttsVoice = { ...ttsVoice, [doc?.lang || "en"]: e.target.value }; chrome.storage.local.set({ ttsVoice }); }
+  e.target.blur(); fillVoices(); speakCur(partNow);
+};
+
+// 인용 번호는 빼고, 긴 글은 중간에 끊기는 목소리가 있어 문장 단위로 나눈다.
+function spoken(text) {
+  const t = text.replace(/([A-Za-z])[-\u00ad]\s*\n\s*(?=[a-z])/g, "$1").replace(/\s*\[\d+(\s*[,–-]\s*\d+)*\]/g, "").replace(/\s+/g, " ").trim();
+  return (t.match(/.{1,220}?[.!?](?=\s+[^a-z\s])|.{1,220}(?=\s|$)|.{1,220}/g) || []).map((s) => s.trim()).filter(Boolean);
+}
+// 구글 온라인 목소리는 속도가 제곱으로 먹히고(2를 주면 약 4배) 2를 넘기면 멈춰서, 제곱근을 준다.
+const rateFor = (v) => (v && !v.localService && /^Google/.test(v.name) ? Math.sqrt(+ttsRate) : +ttsRate);
+const hush = () => { turn++; synth.cancel(); };
+function speechButton() { $("speak").setAttribute("aria-pressed", speaking); $("speak").textContent = speaking ? "소리 멈추기 (S)" : "소리로 듣기 (S)"; }
+function quiet() {
+  if (!speaking) return;
+  speaking = false;
+  voiced = null;
+  hush();
+  speechButton();
+}
+// 문단 안에서 지금 말하는 줄만 진하게, 나머지는 흐리게 칠한다.
+function paintVoice() {
+  if (!speaking || !voiced || !run) return;
+  marks.forEach((el, k) => el.classList.toggle("rest", run.cur.i + k < voiced.i || run.cur.i + k > voiced.end));
+}
+const letters = (s) => (s.match(/\p{L}/gu) || []).length;
+// 문단에서 from번째 글자부터 to번째 글자까지가 있는 줄을 칠한다. 빼고 읽는 인용 번호와 줄 끝 하이픈은 글자로 세지 않아 어긋나지 않는다.
+function follow(from, to) {
+  const { page, i } = run.cur, ends = [];
+  for (const line of run.cur.text.split("\n")) ends.push((ends.at(-1) || 0) + letters(line));
+  const at = (n) => { const k = ends.findIndex((e) => n < e); return k < 0 ? ends.length - 1 : k; };
+  const next = { page, i: i + at(from), end: i + at(Math.max(from, to - 1)) };
+  if (voiced && voiced.page === page && voiced.i === next.i && voiced.end === next.end) return;
+  voiced = next;
+  paintVoice();
+  reveal();
+}
+function speakCur(first = 0) {
+  if (!speaking || !run || editing) return;
+  hush();
+  voiced = null;
+  const mine = turn, lang = langOf(run.cur.text), voice = voiceFor(lang) || voiceFor(doc.lang), parts = spoken(run.cur.text);
+  const starts = parts.map((_, k) => letters(parts.slice(0, k).join("")));
+  const begin = (k) => { partNow = k; follow(starts[k], starts[k] + letters(parts[k])); };
+  begin(Math.min(first, parts.length - 1));
+  parts.forEach((part, k) => {
+    if (k < first) return;
+    const u = new SpeechSynthesisUtterance(part);
+    if (voice) { u.voice = voice; u.lang = voice.lang; }
+    u.rate = rateFor(voice);
+    u.onstart = () => { if (mine === turn) begin(k); };
+    // 낱말 위치를 알려 주는 목소리면 한 줄씩 정확히 따라간다.
+    u.onboundary = (e) => { if (mine === turn && e.name === "word") { const n = starts[k] + letters(part.slice(0, e.charIndex)); follow(n, n + 1); } };
+    if (k === parts.length - 1) u.onend = () => { if (mine === turn && speaking) step(); };
+    u.onerror = (e) => {
+      if (mine !== turn || !speaking) return;
+      console.error(e.error);
+      takeBreak();
+      $("state").textContent = "소리를 낼 수 없어요. 오른쪽 패널에서 다른 목소리를 골라 보세요";
+    };
+    synth.speak(u);
+  });
+}
+async function toggleSpeech(at) {
+  if (speaking) { takeBreak(); $("state").textContent = "소리를 멈췄어요. S를 누르면 이어서 들어요"; return; }
+  if (busy || !doc || !$("empty").hidden) return;
+  const lang = doc.lang || "en", name = lang === "ko" ? "한국어" : "영어";
+  if (!voiceFor(lang)) {
+    const vs = voicesFor(lang), online = vs.find((v) => v.lang === "en-US") || vs[0];
+    if (!online || !confirm(`이 컴퓨터에는 ${name} 목소리가 없어요. 온라인 목소리(${online.name})를 쓸까요?\n\n소리로 듣는 부분의 글이 그 음성 서비스로 전송돼요. 공개하면 안 되는 문서라면 취소하세요.`)) {
+      $("state").textContent = `윈도우 설정의 ‘음성’에서 ${name} 음성을 추가하면 인터넷 없이 들을 수 있어요`;
+      return;
+    }
+    ttsVoice = { ...ttsVoice, [lang]: online.name };
+    chrome.storage.local.set({ ttsVoice });
+    fillVoices();
+  }
+  const mine = doc;
+  if (mode !== "line") setMode("line");
+  at ||= { page: viewer.currentPageNumber, i: 0 };
+  if (!(await waitLines(at.page))[at.i] || doc !== mine || speaking) return;
+  if (run) takeBreak(); // 눈으로 읽은 기록과 섞이지 않게 나눈다
+  speaking = true;
+  speechButton();
+  startLines({ page: at.page, i: at.i });
+}
+// 단추로 가는 동안 마우스가 지나간 줄은 쓰지 않는다.
+$("speak").onclick = () => toggleSpeech(run?.cur || rest);
+addEventListener("pagehide", () => synth.cancel());
 
 // ── 메모 ────────────────────────────────────────────────
 let notes = [];      // 지금 논문의 메모
@@ -621,10 +767,10 @@ function rectOf(n) {
   return l && P ? { left: P.left + l.x0 * P.width, top: P.top + l.y0 * P.height, bottom: P.top + l.y1 * P.height } : null;
 }
 
-// 읽는 중이면 지금 읽는 줄, 아니면 마우스가 가리키는 줄. 메모와 하이라이트가 함께 쓴다.
+// 읽는 중이면 지금 읽는 줄, 아니면 마우스가 가리키는 줄. 소리로 듣는 중이면 지금 말하는 줄. 메모와 하이라이트가 함께 쓴다.
 function currentLines() {
   if (!$("empty").hidden) return null;
-  const at = run?.cur || (rest?.free && hovered) || rest || hovered;
+  const at = (speaking && voiced) || run?.cur || (rest?.free && hovered) || rest || hovered;
   return at && linesOf(at.page)?.[at.i] ? { page: at.page, i: at.i, end: at.end ?? at.i } : null;
 }
 const quoteOf = ({ page, i, end }) => linesOf(page).slice(i, end + 1).map((l) => l.text.trim()).join("\n").replace(/([A-Za-z])-\n(?=[a-z])/g, "$1").replace(/\s+/g, " ");
@@ -641,6 +787,7 @@ function memo() {
 }
 function openEditor(n) {
   editing = n;
+  hush();
   pause();
   $("quote").textContent = n.quote;
   $("text").value = n.text;
@@ -657,7 +804,10 @@ function closeEditor() {
   editing = null;
   $("editor").hidden = true;
   $("text").blur();
-  if (document.hasFocus()) unpause();
+  if (!speaking && !document.hasFocus()) return;
+  const { id } = run || {};
+  unpause();
+  if (run?.id === id) speakCur(); // 메모를 쓰느라 멈춘 문단을 처음부터 다시 읽는다
 }
 $("editor").onsubmit = async (e) => {
   e.preventDefault();
@@ -756,7 +906,8 @@ async function erase(id) { // id가 없으면 모두 지운다
   await put(Object.assign(id ? (s.records || []).filter((o) => o.id !== id) : [], { gone: Object.keys(s).filter((k) => (id ? k === "live:" + id : k.startsWith("live:"))) }));
 }
 
-const average = (rs) => {
+const average = (all) => {
+  const rs = all.filter((r) => !r.tts); // 소리로 들은 것은 내 읽기 속도가 아니다
   const s = rs.reduce((a, r) => a + r.seconds, 0);
   return s ? `${num(rs.reduce((a, r) => a + r.words, 0) / s * 60)} 단어/분` : "–";
 };
@@ -809,7 +960,7 @@ async function render() {
   $("next").onclick = () => { location.href = viewerLink(next); };
   $("goto").hidden = !p || !!run;
   if (p) {
-    const s = rs.reduce((a, r) => a + r.seconds, 0), speed = s >= 60 ? rs.reduce((a, r) => a + r.words, 0) / s * 60 : 200;
+    const own = rs.filter((r) => !r.tts), s = own.reduce((a, r) => a + r.seconds, 0), speed = s >= 60 ? own.reduce((a, r) => a + r.words, 0) / s * 60 : 200;
     $("goto").textContent = `멈춘 곳으로 (${p.page}쪽)`;
     $("fillbar").style.width = (p.done ? 100 : p.frac * 100) + "%";
     $("left").textContent = p.done ? "본문을 다 읽었어요" : `본문 ${Math.floor(p.frac * 100)}%, 약 ${Math.max(1, Math.round(p.left / speed))}분 남음`;
@@ -828,7 +979,7 @@ async function render() {
     b.textContent = num(r.words / r.seconds * 60);
     const t = document.createElement("span");
     t.className = "t";
-    t.textContent = `${new Date(r.at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} ${r.title}`;
+    t.textContent = `${new Date(r.at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} ${r.tts ? "[소리] " : ""}${r.title}`;
     t.title = `${r.title}\n${r.words}단어, ${r.chars}글자, ${r.seconds.toFixed(1)}초`;
     const x = document.createElement("button");
     x.textContent = "×";
