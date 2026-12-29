@@ -89,9 +89,9 @@ async function render() {
   $("csv").disabled = !all.length;
   $("papers").hidden = !papers.length;
   $("prows").replaceChildren(...papers.map((p) => {
-    const tr = document.createElement("tr"), name = document.createElement(p.url ? "a" : "span");
+    const tr = document.createElement("tr"), name = document.createElement("a");
     name.textContent = p.title;
-    if (p.url) name.href = viewerLink(p);
+    name.href = viewerLink(p);
     tr.insertCell().append(name);
     for (const c of [progress(p), notes.filter((n) => n.key === p.key).length || "–", time(all.reduce((a, r) => a + (r.paper === p.key ? r.seconds : 0), 0)), new Date(p.at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" })]) tr.insertCell().textContent = c;
     return tr;
@@ -120,8 +120,8 @@ $("back").hidden = !params.has("from");
 $("back").onclick = async () => {
   const found = await chrome.runtime.sendMessage({ focusViewer: params.get("from") }).catch(() => false);
   if (found) { const me = await chrome.tabs.getCurrent(); await chrome.tabs.remove(me.id); return; }
-  const url = params.get("file");
-  location.href = url ? viewerLink({ url }) : "viewer.html";
+  const url = params.get("file"), key = params.get("local");
+  location.href = url || key ? viewerLink({ url, key }) : "viewer.html";
 };
 chrome.storage.onChanged.addListener(render);
 render();

@@ -29,7 +29,25 @@ export function focusRuns(records) {
 export const longest = (runs, from, to) => runs.reduce((m, r) => Math.max(m, Math.min(r.to, to) - Math.max(r.from, from)), 0) / 1000;
 export const minutes = (s) => (s <= 0 ? "–" : s < 60 ? "1분 미만" : s < 3600 ? `${Math.floor(s / 60)}분` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`);
 export const progress = (p) => (p.done ? "다 읽음" : `${Math.floor(p.frac * 100)}% 읽음, ${p.page}쪽에서 멈춤`);
-export const viewerLink = (p) => "viewer.html?file=" + encodeURIComponent(p.url);
+export const viewerLink = (p) => "viewer.html?" + (p.url ? "file=" + encodeURIComponent(p.url) : "local=" + encodeURIComponent(p.key));
+
+// ── 내 컴퓨터 파일의 위치 ─────────────────────────────────
+// 경로는 알 수 없고 파일을 가리키는 핸들만 받는다. 핸들은 chrome.storage에 못 넣어 IndexedDB에 둔다.
+let opening;
+const files = async (mode, act) => {
+  opening ||= new Promise((ok, fail) => {
+    const q = indexedDB.open("files", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("files");
+    q.onsuccess = () => ok(q.result);
+    q.onerror = () => fail(q.error);
+  });
+  const store = (await opening).transaction("files", mode).objectStore("files");
+  return new Promise((ok, fail) => { const q = act(store); q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error); });
+};
+export const saveFile = (key, handle) => files("readwrite", (s) => s.put(handle, key));
+export const getFile = (key) => files("readonly", (s) => s.get(key));
+export const forgetFile = (key) => files("readwrite", (s) => s.delete(key));
+export const savedFiles = async () => new Set(await files("readonly", (s) => s.getAllKeys()).catch(() => []));
 
 // 붙여넣은 글자를 PDF 주소로 바꾼다. arXiv는 번호, 초록, PDF, HTML 주소 모두 된다. 알 수 없으면 null
 export function toPdfUrl(text) {

@@ -1,5 +1,5 @@
 import * as pdfjsLib from "./lib/pdf.min.mjs";
-import { loadAll, focusRuns, longest, minutes, progress, viewerLink, FOCUS_GAP, BASIC, toPdfUrl, paperKey, addToList, addCat, exportAll, importAll } from "./shared.js";
+import { loadAll, focusRuns, longest, minutes, progress, viewerLink, FOCUS_GAP, BASIC, toPdfUrl, paperKey, addToList, addCat, exportAll, importAll, saveFile, getFile, forgetFile, savedFiles } from "./shared.js";
 globalThis.pdfjsLib = pdfjsLib;
 const { EventBus, PDFViewer, PDFLinkService } = await import("./lib/pdf_viewer.mjs");
 // 소리로 듣는 동안 다른 탭을 봐도 다음 쪽이 그려지게 한다. 가려진 탭에서는 원래 멈춘다.
@@ -46,7 +46,7 @@ function say(message, button, onClick) {
   $("action").onclick = onClick || null;
 }
 
-async function openData(data, name, source = "") {
+async function openData(data, name, source = "", handle = null) {
   cancelDrag();
   if (run?.done.length) takeBreak();
   cancelLines();
@@ -85,8 +85,14 @@ async function openData(data, name, source = "") {
   $("memo").hidden = $("pen").hidden = $("speak").hidden = $("rate").hidden = false;
   idle();
   const url = source || "";
-  linkStats(url);
   doc = { key: url ? paperKey(url) : "fp:" + pdf.fingerprints[0], url, pages: pdf.numPages, words: null, body: 0 };
+  linkStats(doc);
+  if (!url) {
+    if (handle) await saveFile(doc.key, handle).catch(console.error);
+    if (task !== mine) return;
+    // 새로고침하거나 기록 화면에서 돌아와도 이 파일이 열리게 한다.
+    history.replaceState(null, "", handle || (await savedFiles()).has(doc.key) ? viewerLink(doc) : "viewer.html");
+  }
   render();
   await study(pdf, doc, name, () => task === mine);
 }
@@ -140,7 +146,33 @@ $("urlform").onsubmit = async (e) => {
   await addToList(u, tab || BASIC);
 };
 
-const openFile = async (f) => { if (f) openData(new Uint8Array(await f.arrayBuffer()), f.name); };
+const openFile = async (f, handle) => { if (f) await openData(new Uint8Array(await f.arrayBuffer()), f.name, "", handle?.kind === "file" ? handle : null); };
+async function pickFile() {
+  if (!window.showOpenFilePicker) { $("file").click(); return; }
+  let handle;
+  try { [handle] = await showOpenFilePicker({ id: "pdf", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] }); } catch (e) {
+    if (e.name !== "AbortError") $("file").click();
+    return;
+  }
+  await openFile(await handle.getFile(), handle);
+}
+// 저장해 둔 위치의 PDF를 연다. 크롬이 허락을 다시 물을 수 있는데, 그건 클릭했을 때만 물을 수 있다.
+async function openLocal(key, clicked) {
+  say("PDF를 불러오는 중이에요.");
+  const handle = await getFile(key).catch(() => null);
+  if (!handle) return say("이 PDF의 위치가 저장돼 있지 않아요.\n같은 PDF를 한 번 골라 주면 멈춘 곳부터 이어지고, 다음부터는 바로 열려요.", "PDF 고르기", pickFile);
+  // AppData 같은 시스템 폴더의 파일이면 크롬이 아예 대답하지 않는다.
+  let ok = await Promise.race([handle.queryPermission({ mode: "read" }), new Promise((r) => setTimeout(r, 3000, "blocked"))]);
+  if (ok === "blocked") return say(`${handle.name}은(는) 크롬이 다시 열 수 없는 폴더에 있어요.\n문서나 다운로드 폴더로 옮긴 뒤 다시 골라 주세요. 멈춘 곳부터 이어져요.`, "PDF 고르기", pickFile);
+  if (ok !== "granted" && clicked) ok = await handle.requestPermission({ mode: "read" }).catch(() => "denied");
+  if (ok !== "granted") return say(`${handle.name}을(를) 열려면 파일 접근을 허용해 주세요.\n‘방문할 때마다 허용’을 고르면 다음부터 묻지 않아요.`, "허용하고 열기", () => openLocal(key, true));
+  let file;
+  try { file = await handle.getFile(); } catch (e) {
+    console.warn(e);
+    return say(`${handle.name}이(가) 원래 있던 곳에 없어요.\n옮겼거나 이름을 바꿨다면 다시 골라 주세요. 멈춘 곳부터 이어져요.`, "PDF 고르기", pickFile);
+  }
+  await openFile(file, handle);
+}
 
 // file:// 주소는 fetch로 읽을 수 없어 XHR을 쓴다.
 const load = (url) => new Promise((ok, fail) => {
@@ -176,7 +208,7 @@ async function openUrl(url) {
   }
 }
 
-$("open").onclick = () => $("file").click();
+$("open").onclick = pickFile;
 $("file").onchange = (e) => { openFile(e.target.files[0]); e.target.value = ""; };
 $("in").onclick = () => viewer.increaseScale();
 $("out").onclick = () => viewer.decreaseScale();
@@ -188,7 +220,11 @@ $("page").onchange = (e) => {
 addEventListener("resize", () => { if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; });
 addEventListener("dragover", (e) => { e.preventDefault(); $("stage").classList.add("drop"); });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("stage").classList.remove("drop"); });
-addEventListener("drop", (e) => { e.preventDefault(); $("stage").classList.remove("drop"); openFile(e.dataTransfer.files[0]); });
+addEventListener("drop", async (e) => { e.preventDefault(); $("stage").classList.remove("drop");
+  // 핸들은 이벤트가 끝나기 전에 달라고 해야 한다.
+  const f = e.dataTransfer.files[0], asked = [...e.dataTransfer.items].find((t) => t.kind === "file")?.getAsFileSystemHandle?.();
+  openFile(f, await asked?.catch(() => null));
+});
 
 // ── 드래그 측정 ──────────────────────────────────────────
 // 선택 영역에서 PDF 글자만 모은다. 줄바꿈은 <br>로 들어 있다.
@@ -601,7 +637,7 @@ $("container").addEventListener("pointermove", (e) => { if (mode === "line" && !
 $("finish").onclick = (e) => { e.currentTarget.blur(); endLines(); };
 addEventListener("keydown", (e) => {
   if (e.target.closest("input, button, select, textarea") || e.isComposing) return;
-  if (doc && !$("home").hidden) { if (e.key === "Escape") { e.preventDefault(); closeHome(); } return; }
+  if (doc && !$("empty").hidden) { if (e.key === "Escape") { e.preventDefault(); if ($("home").hidden) $("empty").hidden = true; else closeHome(); } return; }
   // 한글 자판이어도 되도록 글자 대신 키 위치로 확인한다.
   if (e.code === "KeyM" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); memo(); return; }
   if (e.code === "KeyH" && !e.ctrlKey && !e.metaKey && !e.altKey && doc) { e.preventDefault(); if (!e.repeat) togglePen(); return; }
@@ -913,7 +949,7 @@ const average = (all) => {
 };
 
 async function render() {
-  const { records: rs, papers, list, notes: allNotes, pens: allPens, cats } = await loadAll();
+  const { records: rs, papers, list, notes: allNotes, pens: allPens, cats } = await loadAll(), saved = await savedFiles();
   const runs = focusRuns(rs), t0 = new Date().setHours(0, 0, 0, 0), cur = runs.at(-1);
   $("streak").textContent = cur && (run || Date.now() - cur.to < FOCUS_GAP * 1000) && Date.now() - cur.to < 6e5 ? minutes((cur.to - cur.from) / 1000) : "–";
   $("longest").textContent = minutes(longest(runs, t0, Date.now()));
@@ -965,7 +1001,7 @@ async function render() {
     $("fillbar").style.width = (p.done ? 100 : p.frac * 100) + "%";
     $("left").textContent = p.done ? "본문을 다 읽었어요" : `본문 ${Math.floor(p.frac * 100)}%, 약 ${Math.max(1, Math.round(p.left / speed))}분 남음`;
   }
-  renderHome(papers, list, allNotes, cats);
+  renderHome(papers, list, allNotes, cats, saved);
   const day = new Date().toDateString();
   $("today").textContent = average(rs.filter((r) => new Date(r.at).toDateString() === day));
   $("all").textContent = average(rs);
@@ -992,8 +1028,13 @@ async function render() {
 // ── 논문 목록 ────────────────────────────────────────────
 let tab = (await chrome.storage.local.get({ tab: "" })).tab; // 보고 있는 카테고리, ""이면 전체
 function paperRow(p, info, onRemove) {
-  const li = document.createElement("li"), a = document.createElement(p.url ? "a" : "span"), b = document.createElement("b"), s = document.createElement("small"), x = document.createElement("button");
-  if (p.url) a.href = viewerLink(p); else a.className = "off";
+  const li = document.createElement("li"), a = document.createElement("a"), b = document.createElement("b"), s = document.createElement("small"), x = document.createElement("button");
+  a.href = viewerLink(p);
+  if (!p.url) a.onclick = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (doc?.key === p.key) closeHome(); else openLocal(p.key, true);
+  };
   b.textContent = b.title = p.title;
   s.textContent = info;
   x.textContent = "×";
@@ -1002,13 +1043,13 @@ function paperRow(p, info, onRemove) {
   a.append(b, s); li.append(a, x);
   return li;
 }
-function renderHome(papers, list, notes, cats) {
+function renderHome(papers, list, notes, cats, saved) {
   if (!cats.includes(tab)) tab = "";
   const memoCount = (key) => { const n = notes.filter((o) => o.key === key).length; return n ? `, 메모 ${n}개` : ""; };
   const now = papers.filter((p) => !p.done).slice(0, 5);
   $("papers").hidden = !now.length;
   $("plist").replaceChildren(...now.map((p) => {
-    const li = paperRow(p, progress(p) + memoCount(p.key) + (p.url ? "" : ". 같은 PDF를 다시 열면 이어져요"), () => chrome.storage.local.remove("paper:" + p.key));
+    const li = paperRow(p, progress(p) + memoCount(p.key) + (p.url || saved.has(p.key) ? "" : ". 같은 PDF를 한 번 골라 주면 다음부터 바로 열려요"), () => { if (doc?.key !== p.key) forgetFile(p.key); chrome.storage.local.remove("paper:" + p.key); });
     const b = document.createElement("button");
     b.className = "donebtn";
     b.textContent = "다 읽음";
@@ -1089,8 +1130,8 @@ $("importfile").onchange = async (e) => {
 
 // 기록 화면에서 이 탭으로 돌아올 수 있게 이름표를 넘긴다.
 const viewerId = crypto.randomUUID();
-function linkStats(url) { $("stats").href = "stats.html?" + new URLSearchParams({ from: viewerId, file: url }); }
-linkStats("");
+function linkStats(d) { $("stats").href = "stats.html?" + new URLSearchParams({ from: viewerId, file: d?.url || "", local: d && !d.url ? d.key : "" }); }
+linkStats(null);
 chrome.runtime.onMessage.addListener((m, _, reply) => {
   if (m?.focusViewer !== viewerId) return;
   (async () => {
@@ -1175,7 +1216,9 @@ $("auto").checked = (await chrome.storage.local.get({ arxivAuto: true })).arxivA
 $("auto").onchange = (e) => chrome.storage.local.set({ arxivAuto: e.target.checked });
 
 const target = new URLSearchParams(location.search).get("file");
+const local = new URLSearchParams(location.search).get("local");
 if (target && /^(https?|file):/i.test(target)) openUrl(target);
+else if (local) openLocal(local);
 else $("home").hidden = false;
 
 // 마우스로 버튼을 누른 뒤에는 포커스를 풀어, Space가 버튼 대신 다음 줄로 가게 한다.
