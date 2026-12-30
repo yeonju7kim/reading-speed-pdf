@@ -423,13 +423,14 @@ function linesOf(n) {
       Math.abs(mid - l.mid) < 0.5 * Math.max(r.height, l.h) && r.left > l.x1 - 2.5 * l.h && r.left < l.x1 + 6 * l.h);
     if (line) {
       if (r.left - line.x1 > 0.15 * line.h) line.text += " ";
+      line.parts.push({ at: line.text.length, node: span.firstChild });
       line.text += text;
       if (r.height > line.h) { line.h = r.height; line.mid = mid; }
       line.x1 = Math.max(line.x1, r.right); line.y0 = Math.min(line.y0, r.top); line.y1 = Math.max(line.y1, r.bottom);
-    } else lines.push({ text, h: r.height, mid, x0: r.left, x1: r.right, y0: r.top, y1: r.bottom });
+    } else lines.push({ text, parts: [{ at: 0, node: span.firstChild }], h: r.height, mid, x0: r.left, x1: r.right, y0: r.top, y1: r.bottom });
   }
   const out = lines.filter((l) => (l.text.match(/\p{L}/gu) || []).length >= 3) // 쪽 번호, 수식 조각은 건너뛴다
-    .map((l) => ({ text: l.text, x0: (l.x0 - P.left) / P.width, x1: (l.x1 - P.left) / P.width, y0: (l.y0 - P.top) / P.height, y1: (l.y1 - P.top) / P.height, mid: (l.mid - P.top) / P.height }));
+    .map((l) => ({ text: l.text, parts: l.parts, x0: (l.x0 - P.left) / P.width, x1: (l.x1 - P.left) / P.width, y0: (l.y0 - P.top) / P.height, y1: (l.y1 - P.top) / P.height, mid: (l.mid - P.top) / P.height }));
   cache.set(layer, out);
   return out;
 }
@@ -438,7 +439,7 @@ async function waitLines(n) {
   for (let t = 0; t < 100; t++) {
     const l = linesOf(n);
     if (l) return l;
-    if (t === 0) viewer.scrollPageIntoView({ pageNumber: n });
+    if (t % 10 === 0) viewer.scrollPageIntoView({ pageNumber: n });
     if (document.hidden) viewer.update(); // 가려진 탭에서는 스크롤 이벤트가 오지 않는다
     await new Promise((r) => { eventBus.on("textlayerrendered", r, { once: true }); setTimeout(r, 100); });
   }
@@ -455,7 +456,7 @@ function lineAt(e) {
   (linesOf(n) || []).forEach((l, i) => {
     if (x < l.x0 - 0.02 || x > l.x1 + 0.02) return;
     const d = Math.max(l.y0 - y, y - l.y1, 0) + Math.abs((l.y0 + l.y1) / 2 - y) * 0.01;
-    if (d < dist) { dist = d; best = { page: n, i }; }
+    if (d < dist) { dist = d; best = { page: n, i, x }; }
   });
   return best;
 }
@@ -463,8 +464,9 @@ function lineAt(e) {
 function mark(el, at) {
   const l = at && linesOf(at.page)?.[at.i];
   if (!l) return el.remove();
-  const px = 0.004, py = 0.001;
-  Object.assign(el.style, { left: (l.x0 - px) * 100 + "%", top: (l.y0 - py) * 100 + "%", width: (l.x1 - l.x0 + 2 * px) * 100 + "%", height: (l.y1 - l.y0 + 2 * py) * 100 + "%" });
+  // xa, xb가 있으면 줄의 그 부분만 칠한다.
+  const x0 = at.xa === undefined || at.xa < l.x0 + 0.003 ? l.x0 - 0.004 : at.xa - 0.002, x1 = at.xb === undefined || at.xb > l.x1 - 0.003 ? l.x1 + 0.004 : at.xb + 0.002, py = 0.001;
+  Object.assign(el.style, { left: x0 * 100 + "%", top: (l.y0 - py) * 100 + "%", width: (x1 - x0) * 100 + "%", height: (l.y1 - l.y0 + 2 * py) * 100 + "%" });
   const page = pageDiv(at.page);
   if (el.parentNode !== page) page.append(el);
 }
@@ -474,18 +476,16 @@ function markGroup(g, resting) {
   clearMarks();
   for (let i = g.i; i <= g.end; i++) {
     const el = Object.assign(document.createElement("div"), { className: resting ? "mark rest" : "mark" });
-    mark(el, { page: g.page, i });
+    mark(el, { page: g.page, i, xa: i === g.i ? g.xa : undefined, xb: i === g.end ? g.xb : undefined });
     marks.push(el);
   }
-  if (!resting) paintVoice();
 }
 
 // 같은 단에서 바로 아래로 이어지는 줄인가
 const follows = (a, b) => b.mid > a.mid && b.x0 < a.x1 && b.x1 > a.x0;
 
-// at에서 시작해 한 번에 읽을 줄들을 묶는다. 단이나 쪽을 넘어가면 끊는다.
-function groupAt({ page, i }) {
-  const ls = linesOf(page), by = speaking ? "p" : unit; // 소리는 문단씩 읽어야 말이 끊기지 않는다
+// i번째 줄에서 시작하는 묶음의 마지막 줄. by는 줄 수이거나 "p"(문단). 단이나 쪽을 넘어가면 끊는다.
+function extent(ls, i, by) {
   const pitches = ls.slice(1).map((l, k) => (follows(ls[k], l) ? l.mid - ls[k].mid : 0)).filter(Boolean).sort((a, b) => a - b);
   const pitch = pitches[pitches.length >> 1] || 1;
   let end = i, right = ls[i].x1;
@@ -501,8 +501,117 @@ function groupAt({ page, i }) {
     right = Math.max(right, b.x1);
     end++;
   }
+  return end;
+}
+const bySentence = () => speaking || unit === "s"; // 소리로 들을 때는 늘 한 문장씩
+// at에서 시작해 한 번에 읽을 만큼을 묶는다.
+function groupAt(at) {
+  if (bySentence()) return sentenceAt(at);
+  const { page, i } = at, ls = linesOf(page), end = extent(ls, i, unit);
   return { page, i, end, text: ls.slice(i, end + 1).map((l) => l.text).join("\n") };
 }
+
+// at 바로 앞의 묶음. 읽기 시작한 곳보다 앞으로 갈 때 쓴다.
+async function linesBefore({ page, i }) {
+  for (let p = page, e = i - 1; p >= 1; e = Infinity, p--) {
+    const ls = await waitLines(p), end = Math.min(e, ls.length - 1);
+    if (end < 0) continue;
+    let start = end;
+    if (unit === "p") for (let k = 0; k <= end; k = extent(ls, k, "p") + 1) start = k;
+    else while (start > 0 && end - start + 1 < +unit && follows(ls[start - 1], ls[start])) start--;
+    return { page: p, i: start, end, text: ls.slice(start, end + 1).map((l) => l.text).join("\n") };
+  }
+  return null;
+}
+
+// ── 문장 ────────────────────────────────────────────────
+const ABBR = /(?:^|[\s([])(?:et\s+al|e\.g|i\.e|cf|vs|Figs?|Eqs?|Secs?|Tabs?|Refs?|Thm|Def|Dr|Mr|Ms|Mrs|Prof|No|approx|resp|\p{Lu})\.$/u;
+// 문단을 문장으로 나눈 [시작, 끝] 글자 위치들. 줄임말의 점과 "1." 같은 번호에서는 끊지 않는다.
+function cuts(text) {
+  const out = [];
+  let a = 0;
+  const add = (b) => {
+    const s = text.slice(a, b);
+    if (!/\p{L}/u.test(s)) return;
+    out.push([a + s.search(/\S/), a + s.trimEnd().length]);
+    a = b;
+  };
+  for (const m of text.matchAll(/[.!?]+["'”’)\]]*(?=\s+[^a-z\s])/g)) if (!ABBR.test(text.slice(a, m.index + 1))) add(m.index + m[0].length);
+  add(text.length);
+  if (a < text.length && out.length) out.at(-1)[1] = text.trimEnd().length;
+  return out;
+}
+// 글자층은 글꼴이 달라 줄 중간의 글자 위치가 조금 어긋난다. 그려진 쪽 그림에서 near에 가장 가까운 띄어쓰기 [왼쪽, 오른쪽]를 찾는다.
+function gapsOn(page) {
+  const c = pageDiv(page).querySelector("canvas"), ctx = c?.width && c.getContext("2d");
+  return (l, near) => {
+    if (!ctx) return null;
+    const W = c.width, H = c.height, h = (l.y1 - l.y0) * H, y = Math.round(l.y0 * H + h * 0.15), rows = Math.max(1, Math.round(h * 0.7));
+    const from = Math.max(0, Math.round(Math.max(l.x0 * W, near * W - 2.5 * h))), to = Math.min(W, Math.round(Math.min(l.x1 * W, near * W + 2.5 * h)));
+    if (to - from < 2) return null;
+    const { data } = ctx.getImageData(from, y, to - from, rows), n = to - from;
+    let best = null, score = Infinity, start = -1; // 첫 글자를 만난 뒤의 빈틈만 센다
+    for (let x = 0; x < n; x++) {
+      let ink = false;
+      for (let r = 0; r < rows && !ink; r++) { const k = (r * n + x) * 4; ink = Math.min(data[k], data[k + 1], data[k + 2]) < 160; }
+      if (!ink) continue;
+      const wide = x - start - 1;
+      if (start >= 0 && wide >= 0.13 * h) {
+        const a = (from + start + 1) / W, b = (from + x) / W, d = Math.abs((a + b) / 2 - near) * W - 1.5 * wide; // 문장 사이는 보통 더 넓다
+        if (d < score) { score = d; best = [a, b]; }
+      }
+      start = x;
+    }
+    return best;
+  };
+}
+const sentenceCache = new WeakMap();
+// 한 쪽의 문장들. xa는 첫 줄(i)에서 시작하는 곳, xb는 마지막 줄(end)에서 끝나는 곳이다.
+function sentencesOf(page) {
+  const ls = linesOf(page), out = [];
+  if (!ls) return out;
+  if (sentenceCache.has(ls)) return sentenceCache.get(ls);
+  const P = pageDiv(page).querySelector(".textLayer").getBoundingClientRect(), range = document.createRange(), gap = gapsOn(page);
+  const edge = (l, k, side) => {
+    const p = l.parts.findLast((p) => p.at <= k), n = Math.min(k - p.at, p.node.length - 1);
+    range.setStart(p.node, n); range.setEnd(p.node, n + 1);
+    return (range.getBoundingClientRect()[side] - P.left) / P.width;
+  };
+  for (let i = 0, end; i < ls.length; i = end + 1) {
+    end = extent(ls, i, "p");
+    const lines = ls.slice(i, end + 1), text = lines.map((l) => l.text).join("\n"), starts = [0];
+    for (const l of lines) starts.push(starts.at(-1) + l.text.length + 1);
+    const line = (k) => starts.findLastIndex((s) => s <= k);
+    for (const [a, b] of cuts(text)) {
+      const p = line(a), q = line(b - 1), l = lines[p], m = lines[q];
+      let xa = l.x0, xb = m.x1;
+      if (l.text.slice(0, a - starts[p]).trim()) { xa = edge(l, a - starts[p], "left"); xa = gap(l, xa - 0.1 * (l.y1 - l.y0) * P.height / P.width)?.[1] ?? xa; }
+      if (m.text.slice(b - starts[q]).trim()) { xb = edge(m, b - 1 - starts[q], "right"); xb = gap(m, xb + 0.1 * (m.y1 - m.y0) * P.height / P.width)?.[0] ?? xb; }
+      out.push({ page, s: out.length, i: i + p, end: i + q, xa, xb, text: text.slice(a, b) });
+    }
+  }
+  sentenceCache.set(ls, out);
+  return out;
+}
+// 그 자리에 있는 문장. x를 모르면 그 줄에 걸친 첫 문장
+function sentenceAt(at) {
+  if (at.s !== undefined) return at;
+  const on = sentencesOf(at.page).filter((s) => s.i <= at.i && s.end >= at.i);
+  return on.findLast((s) => at.x !== undefined && (s.i < at.i || s.xa <= at.x + 1e-4)) || on[0];
+}
+// 앞뒤 문장. 쪽을 넘어가면 그 쪽이 그려질 때까지 기다린다.
+async function sentenceBy(cur, d) {
+  await waitLines(cur.page); // 멀리 스크롤해 두면 지금 쪽의 글자층이 치워져 있을 수 있다
+  const same = sentencesOf(cur.page)[cur.s + d];
+  if (same) return same;
+  for (let p = cur.page + d; p >= 1 && p <= viewer.pagesCount; p += d) {
+    await waitLines(p);
+    const found = sentencesOf(p).at(d > 0 ? 0 : -1);
+    if (found) return found;
+  }
+  return null;
+}
+
 const hoverEl = Object.assign(document.createElement("div"), { className: "mark hover" });
 const remark = () => { const g = run?.cur || rest; if (g && linesOf(g.page)) markGroup(g, !run); };
 eventBus.on("textlayerrendered", (e) => { remark(); pinNotes(e.pageNumber); });
@@ -518,7 +627,7 @@ function savePlace(at) {
   const finished = !!doc.place?.finished; // 직접 다 읽었다고 한 논문은 다시 펼쳐 봐도 그대로 둔다
   let ended = finished || read >= doc.body;
   if (i >= ls.length) { if (page < doc.pages) { page++; i = 0; } else { ended = true; i = Math.max(0, ls.length - 1); } }
-  doc.place = { key: doc.key, url: doc.url, title: docTitle, page, i, pages: doc.pages, frac: Math.min(1, read / doc.body), left: Math.max(0, doc.body - read), done: ended, finished, at: Date.now() };
+  doc.place = { key: doc.key, url: doc.url, title: docTitle, page, i, x: i === at.i ? at.xa : undefined, pages: doc.pages, frac: Math.min(1, read / doc.body), left: Math.max(0, doc.body - read), done: ended, finished, at: Date.now() };
   chrome.storage.local.set({ ["paper:" + doc.key]: doc.place });
 }
 
@@ -542,7 +651,8 @@ async function goPlace() {
   if (mode !== "line") { viewer.scrollPageIntoView({ pageNumber: p.page }); return; }
   const ls = await waitLines(p.page);
   if (doc !== mine || run || !ls.length) return;
-  rest = groupAt({ page: p.page, i: Math.min(p.i, ls.length - 1) });
+  rest = { ...groupAt({ page: p.page, i: Math.min(p.i, ls.length - 1), x: p.x }) };
+  rest.x = p.x; // 소리로 듣다 멈춘 문장
   rest.free = true; // 다른 줄을 클릭하면 거기서 시작한다
   markGroup(rest, true);
   reveal(true);
@@ -561,17 +671,24 @@ function paint() {
   if (run.done.length) show(total(run.done), (run.last - run.start) / 1000); else show(null);
 }
 
+let goal = null; // 부드럽게 스크롤하는 중이면 멈출 위치
+$("container").addEventListener("scrollend", () => { goal = null; });
+for (const t of ["wheel", "pointerdown"]) $("container").addEventListener(t, () => { goal = null; }, { passive: true });
 function reveal(force) {
-  const box = $("container"), b = box.getBoundingClientRect(), on = marks.filter((el) => !el.classList.contains("rest")), look = on.length ? on : marks, m = look[0].getBoundingClientRect();
+  const box = $("container"), r = box.getBoundingClientRect(), b = { top: r.top + (goal === null ? 0 : goal - box.scrollTop), height: r.height }, on = marks.filter((el) => !el.classList.contains("rest")), look = on.length ? on : marks, m = look[0].getBoundingClientRect();
   const y = (m.top - b.top) / b.height, bottom = (look.at(-1).getBoundingClientRect().bottom - b.top) / b.height;
-  if (force || y < 0.08 || y > 0.65 || (bottom > 0.95 && y > 0.3)) box.scrollBy({ top: m.top - b.top - b.height * 0.3, behavior: document.hidden ? "auto" : "smooth" });
+  if (force || y < 0.08 || y > 0.65 || (bottom > 0.95 && y > 0.3)) {
+    const from = box.scrollTop, to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, from + m.top - r.top - b.height * 0.3));
+    goal = document.hidden || Math.abs(to - from) < 1 ? null : to;
+    box.scrollTo({ top: to, behavior: document.hidden ? "auto" : "smooth" });
+  }
 }
 
 function startLines(at) {
   $("pill").hidden = true;
   rest = null;
   const t = performance.now();
-  run = { id: crypto.randomUUID(), start: t, last: t, lastAt: Date.now(), done: [], tts: speaking, cur: at.end === undefined ? groupAt(at) : at };
+  run = { id: crypto.randomUUID(), start: t, last: t, lastAt: Date.now(), done: [], tts: speaking, cur: bySentence() || at.end === undefined || at.s !== undefined ? groupAt(at) : at };
   hoverEl.remove();
   document.body.classList.add("reading");
   $("state").textContent = "읽는 중";
@@ -586,8 +703,8 @@ async function step(to) {
   const mine = run, now = performance.now();
   busy = true;
   try {
-    let next = to;
-    for (let p = run.cur.page, i = run.cur.end + 1; !next && p <= viewer.pagesCount; p++, i = 0) {
+    let next = to || (bySentence() ? await sentenceBy(run.cur, 1) : null);
+    if (!bySentence()) for (let p = run.cur.page, i = run.cur.end + 1; !next && p <= viewer.pagesCount; p++, i = 0) {
       if (i < (await waitLines(p)).length) next = { page: p, i };
     }
     if (run !== mine) return;
@@ -606,18 +723,26 @@ async function step(to) {
 }
 
 async function back() {
-  if (busy || !run?.done.length) return;
+  if (busy || !run) return;
   const mine = run;
   busy = true;
+  if (speaking) hush(); // 올라가는 사이에 말이 끝나 다시 내려오지 않게
   try {
-    await waitLines(run.done.at(-1).page);
+    // 읽기 시작한 곳보다 앞으로도 갈 수 있다. 맨 처음이면 그 자리에 머문다.
+    const prev = (bySentence() ? await sentenceBy(run.cur, -1) : run.done.at(-1) || await linesBefore(run.cur)) || run.cur;
     if (run !== mine) return;
-    run.cur = run.done.pop();
+    await waitLines(prev.page);
+    if (run !== mine) return;
+    const last = run.done.at(-1);
+    if (last && last.page === prev.page && last.i === prev.i && last.s === prev.s) run.done.pop();
+    run.cur = prev;
     run.last = performance.now(); // 다시 읽는 중이므로 쉬는 시간으로 세지 않는다
     paint();
     checkpoint();
     savePlace(run.cur);
-    speakCur();
+    // 연달아 올라가는 동안에는 말하지 않는다. 짧은 제목을 금방 다 읽고 도로 내려오면 막힌 것처럼 보인다.
+    const at = turn;
+    if (speaking) setTimeout(() => { if (at === turn) speakCur(); }, 600);
   } finally { busy = false; }
 }
 
@@ -643,7 +768,7 @@ function endLines(now = performance.now()) {
   const seconds = (now - run.start) / 1000;
   const { cur, tts } = run;
   stopLines();
-  savePlace({ page: cur.page, i: cur.end + 1 });
+  savePlace((cur.s !== undefined && sentencesOf(cur.page)[cur.s + 1]) || { page: cur.page, i: cur.end + 1 });
   finish(r, seconds, m.left, m.bottom + 8, id, Date.now(), tts);
 }
 
@@ -681,6 +806,9 @@ $("container").addEventListener("click", (e) => {
   if (!run) {
     const onRest = rest && at && at.page === rest.page && at.i >= rest.i && at.i <= rest.end;
     if (rest && (onRest || !rest.free || !at)) startLines(rest); else if (at) startLines(at);
+  } else if (speaking) {
+    const to = at && sentenceAt(at); // 누른 문장부터 읽는다
+    if (to && (to.page !== run.cur.page || to.s !== run.cur.s)) step(to);
   } else if (e.shiftKey) { if (at) step(at); } else step();
 });
 $("container").addEventListener("pointermove", (e) => { if (mode === "line" && !run && (!rest || rest.free)) mark(hoverEl, lineAt(e)); });
@@ -700,14 +828,18 @@ addEventListener("keydown", (e) => {
   if (!run && rest) {
     if (e.key === "Escape") { cancelLines(); idle(); }
     if (e.key === " " || e.key === "ArrowDown") { e.preventDefault(); if (!e.repeat) startLines(rest); }
+    if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); if (!e.repeat) { backAt = e.timeStamp; startLines(rest); back(); } } // 쉬다가도 바로 앞으로 간다
     return;
   }
   if (!run) return;
   const act = { " ": step, ArrowDown: step, ArrowRight: step, ArrowUp: back, ArrowLeft: back, Enter: endLines, Escape: cancelLines }[e.key];
   if (!act) return;
   e.preventDefault();
-  if (!e.repeat) act();
+  if (e.repeat && (act !== back || e.timeStamp - backAt < 150)) return; // ↑는 누르고 있으면 계속 올라간다
+  if (act === back) backAt = e.timeStamp;
+  act();
 }, true);
+let backAt = 0;
 // 다른 창을 보는 동안은 시간을 멈춘다.
 const pause = () => { if (run && !run.pausedAt) run.pausedAt = performance.now(); };
 function unpause() {
@@ -721,9 +853,8 @@ addEventListener("blur", () => { if (!speaking) pause(); }); // 소리로 들을
 addEventListener("focus", unpause);
 
 // ── 소리로 듣기 ─────────────────────────────────────────
-// 문단을 다 읽으면 다음 문단으로 넘긴다. Space로 건너뛰고 ↑로 되돌아간다.
+// 한 문장을 다 말하면 다음 문장으로 넘긴다. Space나 ↓로 건너뛰고 ↑로 되돌아간다.
 let speaking = false, turn = 0, partNow = 0;
-let voiced = null; // 지금 말하고 있는 줄들 { page, i, end }
 let { ttsRate, ttsVoice } = await chrome.storage.local.get({ ttsRate: "1", ttsVoice: {} }); // ttsVoice = { 언어: 목소리 이름 }
 const synth = window.speechSynthesis;
 const langOf = (text) => ((text.match(/[가-힣]/g) || []).length > (text.match(/\p{L}/gu) || []).length * 0.2 ? "ko" : "en");
@@ -756,10 +887,10 @@ $("voice").onchange = (e) => {
   e.target.blur(); fillVoices(); speakCur(partNow);
 };
 
-// 인용 번호는 빼고, 긴 글은 중간에 끊기는 목소리가 있어 문장 단위로 나눈다.
+// 인용 번호는 빼고, 긴 글은 중간에 끊기는 목소리가 있어 긴 문장은 쉼표나 띄어쓰기에서 나눈다.
 function spoken(text) {
   const t = text.replace(/([A-Za-z])[-\u00ad]\s*\n\s*(?=[a-z])/g, "$1").replace(/\s*\[\d+(\s*[,–-]\s*\d+)*\]/g, "").replace(/\s+/g, " ").trim();
-  return (t.match(/.{1,220}?[.!?](?=\s+[^a-z\s])|.{1,220}(?=\s|$)|.{1,220}/g) || []).map((s) => s.trim()).filter(Boolean);
+  return (t.match(/.{1,220}$|.{60,220}[,;:](?=\s)|.{1,220}(?=\s)|.{1,220}/g) || []).map((s) => s.trim()).filter(Boolean);
 }
 // 구글 온라인 목소리는 속도가 제곱으로 먹히고(2를 주면 약 4배) 2를 넘기면 멈춰서, 제곱근을 준다.
 const rateFor = (v) => (v && !v.localService && /^Google/.test(v.name) ? Math.sqrt(+ttsRate) : +ttsRate);
@@ -768,43 +899,20 @@ function speechButton() { $("speak").setAttribute("aria-pressed", speaking); $("
 function quiet() {
   if (!speaking) return;
   speaking = false;
-  voiced = null;
   hush();
   speechButton();
-}
-// 문단 안에서 지금 말하는 줄만 진하게, 나머지는 흐리게 칠한다.
-function paintVoice() {
-  if (!speaking || !voiced || !run) return;
-  marks.forEach((el, k) => el.classList.toggle("rest", run.cur.i + k < voiced.i || run.cur.i + k > voiced.end));
-}
-const letters = (s) => (s.match(/\p{L}/gu) || []).length;
-// 문단에서 from번째 글자부터 to번째 글자까지가 있는 줄을 칠한다. 빼고 읽는 인용 번호와 줄 끝 하이픈은 글자로 세지 않아 어긋나지 않는다.
-function follow(from, to) {
-  const { page, i } = run.cur, ends = [];
-  for (const line of run.cur.text.split("\n")) ends.push((ends.at(-1) || 0) + letters(line));
-  const at = (n) => { const k = ends.findIndex((e) => n < e); return k < 0 ? ends.length - 1 : k; };
-  const next = { page, i: i + at(from), end: i + at(Math.max(from, to - 1)) };
-  if (voiced && voiced.page === page && voiced.i === next.i && voiced.end === next.end) return;
-  voiced = next;
-  paintVoice();
-  reveal();
 }
 function speakCur(first = 0) {
   if (!speaking || !run || editing) return;
   hush();
-  voiced = null;
   const mine = turn, lang = langOf(run.cur.text), voice = voiceFor(lang) || voiceFor(doc.lang), parts = spoken(run.cur.text);
-  const starts = parts.map((_, k) => letters(parts.slice(0, k).join("")));
-  const begin = (k) => { partNow = k; follow(starts[k], starts[k] + letters(parts[k])); };
-  begin(Math.min(first, parts.length - 1));
+  partNow = Math.min(first, parts.length - 1);
   parts.forEach((part, k) => {
     if (k < first) return;
     const u = new SpeechSynthesisUtterance(part);
     if (voice) { u.voice = voice; u.lang = voice.lang; }
     u.rate = rateFor(voice);
-    u.onstart = () => { if (mine === turn) begin(k); };
-    // 낱말 위치를 알려 주는 목소리면 한 줄씩 정확히 따라간다.
-    u.onboundary = (e) => { if (mine === turn && e.name === "word") { const n = starts[k] + letters(part.slice(0, e.charIndex)); follow(n, n + 1); } };
+    u.onstart = () => { if (mine === turn) partNow = k; };
     if (k === parts.length - 1) u.onend = () => { if (mine === turn && speaking) step(); };
     u.onerror = (e) => {
       if (mine !== turn || !speaking) return;
@@ -836,7 +944,7 @@ async function toggleSpeech(at) {
   if (run) takeBreak(); // 눈으로 읽은 기록과 섞이지 않게 나눈다
   speaking = true;
   speechButton();
-  startLines({ page: at.page, i: at.i });
+  startLines(sentenceAt(at));
 }
 // 단추로 가는 동안 마우스가 지나간 줄은 쓰지 않는다.
 $("speak").onclick = () => toggleSpeech(run?.cur || rest);
@@ -853,21 +961,28 @@ function rectOf(n) {
   return l && P ? { left: P.left + l.x0 * P.width, top: P.top + l.y0 * P.height, bottom: P.top + l.y1 * P.height } : null;
 }
 
-// 읽는 중이면 지금 읽는 줄, 아니면 마우스가 가리키는 줄. 소리로 듣는 중이면 지금 말하는 줄. 메모와 하이라이트가 함께 쓴다.
+// 읽는 중이면 지금 읽는 줄, 아니면 마우스가 가리키는 줄. 소리로 듣는 중이면 지금 말하는 문장. 메모와 하이라이트가 함께 쓴다.
 function currentLines() {
   if (!$("empty").hidden) return null;
-  const at = (speaking && voiced) || run?.cur || (rest?.free && hovered) || rest || hovered;
-  return at && linesOf(at.page)?.[at.i] ? { page: at.page, i: at.i, end: at.end ?? at.i } : null;
+  const at = run?.cur || (rest?.free && hovered) || rest || hovered;
+  return at && linesOf(at.page)?.[at.i] ? { page: at.page, i: at.i, end: at.end ?? at.i, ...(at.s === undefined ? { x: at.x } : { s: at.s, xa: at.xa, xb: at.xb, text: at.text }) } : null;
 }
-const quoteOf = ({ page, i, end }) => linesOf(page).slice(i, end + 1).map((l) => l.text.trim()).join("\n").replace(/([A-Za-z])-\n(?=[a-z])/g, "$1").replace(/\s+/g, " ");
+const placeOf = ({ page, i, end, xa, xb }) => ({ page, i, end, ...(xa !== undefined && { xa, xb }) }); // 메모와 하이라이트에 저장할 자리
+// 쪽에서 차지하는 구간을 줄 번호로 나타낸다. 2.5는 세 번째 줄의 가운데
+function spanOf({ page, i, end, xa, xb }) {
+  const ls = linesOf(page), f = (l, x) => Math.max(0, Math.min(1, (x - l.x0) / (l.x1 - l.x0)));
+  return [xa === undefined || !ls[i] ? i : i + f(ls[i], xa), xb === undefined || !ls[end] ? end + 1 : end + f(ls[end], xb)];
+}
+const NEAR = 0.005; // 이만큼 겹친 것은 겹치지 않은 것으로 본다
+const overlaps = (a, b) => { const [a0, a1] = spanOf(a), [b0, b1] = spanOf(b); return a0 < b1 - NEAR && b0 < a1 - NEAR; };
+const quoteOf = ({ page, i, end, text }) => (text || linesOf(page).slice(i, end + 1).map((l) => l.text.trim()).join("\n")).replace(/([A-Za-z])-\n(?=[a-z])/g, "$1").replace(/\s+/g, " ");
 
 // 쓰는 동안 시간은 멈춘다.
 function memo() {
   const at = currentLines();
   if (!at) { $("state").textContent = "메모할 줄에 마우스를 올리고 M을 누르세요"; return; }
-  const { end } = at;
-  openEditor(notes.find((n) => n.page === at.page && n.i >= at.i && n.i <= end) || {
-    id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, page: at.page, i: at.i, end,
+  openEditor(notes.find((n) => n.page === at.page && n.i >= at.i && n.i <= at.end && overlaps({ ...n, end: n.end ?? n.i }, at)) || {
+    id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, ...placeOf(at),
     quote: quoteOf(at), text: "",
   });
 }
@@ -925,12 +1040,13 @@ let penColor = "";
 async function togglePen() {
   const at = currentLines();
   if (!at) { $("state").textContent = "하이라이트할 줄에 마우스를 올리고 H를 누르세요"; return; }
-  const near = pens.filter((p) => p.page === at.page && p.i <= at.end && p.end >= at.i);
-  let full = true;
-  for (let i = at.i; i <= at.end; i++) full &&= near.some((p) => p.i <= i && p.end >= i);
+  const near = pens.filter((p) => p.page === at.page && overlaps(p, at)), [from, to] = spanOf(at);
+  let upto = from;
+  for (const [a, b] of near.map(spanOf).sort((a, b) => a[0] - b[0])) if (a <= upto + NEAR) upto = Math.max(upto, b);
+  const full = upto >= to - NEAR;
   // 칠할 때는 새 하이라이트에 완전히 덮이는 것만 치운다.
-  const gone = full ? near : near.filter((p) => p.i >= at.i && p.end <= at.end);
-  const added = full ? null : { id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, ...at, quote: quoteOf(at), color: penColor, at: Date.now() };
+  const gone = full ? near : near.filter((p) => { const [a, b] = spanOf(p); return a >= from - NEAR && b <= to + NEAR; });
+  const added = full ? null : { id: crypto.randomUUID(), key: doc.key, url: doc.url, title: docTitle, ...placeOf(at), quote: quoteOf(at), color: penColor, at: Date.now() };
   pens = pens.filter((p) => !gone.includes(p));
   if (added) pens.push(added);
   drawPens(at.page);
@@ -941,15 +1057,20 @@ function drawPens(page) {
   const div = pageDiv(page), ls = linesOf(page);
   if (!div || !ls) return;
   for (const el of div.querySelectorAll(".pen")) el.remove();
-  const colors = new Map(); // 겹친 줄은 나중에 칠한 색으로 한 번만 그린다
-  for (const p of pens.filter((p) => p.page === page).sort((a, b) => a.at - b.at)) {
-    for (let i = p.i; i <= Math.min(p.end, ls.length - 1); i++) colors.set(i, p.color);
-  }
-  for (const [i, color] of colors) {
-    const el = Object.assign(document.createElement("div"), { className: "pen" });
-    el.style.background = color;
-    mark(el, { page, i });
-  }
+  // 줄마다 경계에서 잘라, 겹친 곳은 나중에 칠한 색으로 한 번만 그린다.
+  const on = pens.filter((p) => p.page === page).sort((a, b) => a.at - b.at);
+  ls.forEach((l, i) => {
+    const here = on.filter((p) => p.i <= i && p.end >= i)
+      .map((p) => ({ a: p.i === i ? p.xa ?? -1 : -1, b: p.end === i ? p.xb ?? 2 : 2, color: p.color })); // -1과 2는 줄의 처음과 끝
+    const edges = [...new Set(here.flatMap((h) => [h.a, h.b]))].sort((a, b) => a - b);
+    edges.slice(1).forEach((b, k) => {
+      const a = edges[k], top = here.findLast((h) => h.a <= a && h.b >= b);
+      if (!top) return;
+      const el = Object.assign(document.createElement("div"), { className: "pen" });
+      el.style.background = top.color;
+      mark(el, { page, i, xa: a < 0 ? undefined : a, xb: b > 1 ? undefined : b });
+    });
+  });
 }
 $("pen").onclick = togglePen;
 $("copypens").onclick = () => copyAll($("copypens"), pens.map((p) => `\n[${p.page}쪽] ${p.quote}`));
@@ -960,7 +1081,7 @@ function pinNotes(page) {
   if (!div || !ls) return;
   for (const el of div.querySelectorAll(".noted, .pin")) el.remove();
   for (const n of notes.filter((n) => n.page === page && ls[n.i])) {
-    for (let i = n.i; i <= Math.min(n.end, ls.length - 1); i++) mark(Object.assign(document.createElement("div"), { className: "noted" }), { page, i });
+    for (let i = n.i; i <= Math.min(n.end, ls.length - 1); i++) mark(Object.assign(document.createElement("div"), { className: "noted" }), { page, i, xa: i === n.i ? n.xa : undefined, xb: i === n.end ? n.xb : undefined });
     const pin = Object.assign(document.createElement("button"), { className: "pin", title: n.text });
     pin.setAttribute("aria-label", "메모: " + n.text);
     pin.style.left = `calc(${ls[n.i].x0 * 100}% - 21px)`;
