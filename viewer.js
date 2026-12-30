@@ -177,17 +177,18 @@ async function openLocal(key, clicked) {
 // file:// 주소는 fetch로 읽을 수 없어 XHR을 쓴다.
 // 접속 확인이나 로그인을 거친 사이트에서도 열리게 쿠키를 함께 보낸다. 그래서 막히는 곳은 쿠키 없이 다시 받는다.
 const load = (url) => get(url, true).catch((e) => (e.message === "network" ? get(url, false) : Promise.reject(e)));
+let landed = ""; // 다른 주소로 넘어갔으면 그 주소
 const get = (url, cookies) => new Promise((ok, fail) => {
   const x = new XMLHttpRequest();
   x.open("GET", url);
   x.withCredentials = cookies;
   x.responseType = "arraybuffer";
-  x.onload = () => (x.response?.byteLength && (x.status === 200 || x.status === 0) ? ok(new Uint8Array(x.response)) : fail(new Error("HTTP " + x.status)));
+  x.onload = () => (landed = x.responseURL, x.response?.byteLength && (x.status === 200 || x.status === 0) ? ok(new Uint8Array(x.response)) : fail(new Error("HTTP " + x.status)));
   x.onerror = () => fail(new Error("network"));
   x.send();
 });
 
-async function openUrl(url) {
+async function openUrl(url, auto = false) {
   const u = new URL(url);
   setOriginal(url); // 접근 허용을 묻거나 불러오지 못했을 때도 돌아갈 수 있게 먼저 보여 준다.
   let name = u.pathname.split("/").pop() || u.hostname;
@@ -206,8 +207,18 @@ async function openUrl(url) {
     }
   }
   say("PDF를 불러오는 중이에요.");
-  try { await openData(await load(url), name, url); } catch (e) {
+  try {
+    const data = await load(url);
+    if (auto && !new TextDecoder("latin1").decode(data.subarray(0, 1024)).includes("%PDF")) throw new Error("not a PDF"); // 접속 확인 화면 등
+    await openData(data, name, url);
+    if (auto && doc) history.replaceState(null, "", viewerLink(doc));
+  } catch (e) {
     console.error(e);
+    // 자동으로 열었는데 사이트가 막으면 원래 화면을 보여 준다. 방금 그랬던 주소면 되풀이하지 않는다.
+    if (auto && !(sessionStorage.back === url && Date.now() - sessionStorage.backAt < 15000)) {
+      sessionStorage.back = url; sessionStorage.backAt = Date.now();
+      return goOriginal(true);
+    }
     say("PDF를 불러오지 못했어요. 파일을 내려받아 여기에 끌어다 놓으세요.");
   }
 }
@@ -234,18 +245,20 @@ document.documentElement.addEventListener("mouseleave", () => hideBar(800));
 $("open").onclick = pickFile;
 let original = "";
 function setOriginal(url) { original = /^http/.test(url) ? url : ""; $("original").hidden = !original; }
-$("original").onclick = async () => {
-  const id = paperKey(original).match(/arxiv\.org(\/pdf\/.+)/)?.[1];
-  if (id) {
-    // 자동으로 여는 규칙이 다시 여기로 돌려보내지 않게, 이 탭에서는 이 논문을 그대로 둔다.
-    const tab = await chrome.tabs.getCurrent();
-    await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: [tab.id],
-      addRules: [{ id: tab.id, priority: 2, action: { type: "allow" }, condition: { urlFilter: id, requestDomains: ["arxiv.org"], tabIds: [tab.id], resourceTypes: ["main_frame"] } }],
-    });
-  }
-  location.href = original;
-};
+async function goOriginal(replace) {
+  // 자동으로 여는 규칙이 다시 여기로 돌려보내지 않게, 이 탭에서는 이 논문을 그대로 둔다.
+  const { id: tab } = await chrome.tabs.getCurrent(), dnr = chrome.declarativeNetRequest;
+  const arxiv = paperKey(original).match(/arxiv\.org(\/pdf\/.+)/)?.[1];
+  const filters = arxiv ? [arxiv] : [...new Set([original, landed || original])].map((u) => u.replace(/^https?:|#.*/g, "") + "|");
+  const rules = await dnr.getSessionRules(), last = Math.max(0, ...rules.map((r) => r.id));
+  await dnr.updateSessionRules({
+    removeRuleIds: rules.filter((r) => r.condition.tabIds?.includes(tab)).map((r) => r.id),
+    addRules: filters.map((urlFilter, i) => ({ id: last + 1 + i, priority: 2, action: { type: "allow" },
+      condition: { urlFilter, ...(arxiv && { requestDomains: ["arxiv.org"] }), tabIds: [tab], resourceTypes: ["main_frame"] } })),
+  });
+  if (replace) location.replace(original); else location.href = original;
+}
+$("original").onclick = () => goOriginal(false);
 $("file").onchange = (e) => { openFile(e.target.files[0]); e.target.value = ""; };
 $("in").onclick = () => viewer.increaseScale();
 $("out").onclick = () => viewer.decreaseScale();
@@ -1254,7 +1267,7 @@ $("auto").onchange = (e) => chrome.storage.local.set({ arxivAuto: e.target.check
 
 const target = new URLSearchParams(location.search).get("file");
 const local = new URLSearchParams(location.search).get("local");
-if (target && /^(https?|file):/i.test(target)) openUrl(target);
+if (target && /^(https?|file):/i.test(target)) openUrl(target, new URLSearchParams(location.search).has("auto"));
 else if (local) openLocal(local);
 else $("home").hidden = false;
 

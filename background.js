@@ -21,16 +21,31 @@ chrome.action.onClicked.addListener(async (tab) => {
   });
 });
 
+// arXiv 말고 PDF를 자동으로 여는 사이트. 접근 권한(manifest.json)도 있어야 한다.
+const PDF_SITES = ["aclanthology.org", "neurips.cc", "papers.nips.cc", "openreview.net", "proceedings.iclr.cc", "proceedings.mlr.press", "openaccess.thecvf.com", "ecva.net", "jmlr.org", "ijcai.org", "isca-archive.org", "biorxiv.org"];
+// auto=1: 불러오지 못하면 뷰어가 원래 화면으로 돌려보낸다.
+const auto = (id, regexFilter, requestDomains) => ({
+  id,
+  action: { type: "redirect", redirect: { regexSubstitution: chrome.runtime.getURL("viewer.html") + "?auto=1&file=\\1" } },
+  condition: { regexFilter, requestDomains, excludedRequestMethods: ["post"], resourceTypes: ["main_frame"] },
+});
+const SITE_RULES = [
+  auto(2, "^(https://[^?#&]+\\.pdf)$", PDF_SITES),
+  auto(3, "^(https://openreview\\.net/pdf\\?id=[^&#]+)$", ["openreview.net"]),
+  auto(4, "^(https://[^/]+/mlresearch/[^?#&]+\\.pdf)$", ["raw.githubusercontent.com"]),
+  auto(5, "^(https://ojs\\.aaai\\.org/index\\.php/[^/]+/article/download/[0-9]+/[0-9]+)$", ["ojs.aaai.org"]),
+];
+
 // arXiv PDF 주소로 가면 뷰어로 바로 연다. 뷰어의 ‘원래 PDF로’로 간 탭은 그 논문만 그대로 둔다(viewer.js).
 async function applyArxiv() {
   const { arxivAuto } = await chrome.storage.local.get({ arxivAuto: true });
   await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: [1],
+    removeRuleIds: [1, 2, 3, 4, 5],
     addRules: arxivAuto ? [{
       id: 1,
       action: { type: "redirect", redirect: { regexSubstitution: chrome.runtime.getURL("viewer.html") + "?file=\\1" } },
       condition: { regexFilter: "^(https://(?:www\\.)?arxiv\\.org/pdf/[^?#]+)$", excludedRequestMethods: ["post"], resourceTypes: ["main_frame"] },
-    }] : [],
+    }, ...SITE_RULES] : [],
   });
 }
 chrome.runtime.onInstalled.addListener(applyArxiv);
