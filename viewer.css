@@ -79,6 +79,7 @@ select { font:inherit; color:inherit; background:#fff; border:1px solid var(--li
 #markdone { width:100%; margin-top:8px; } .rows .donebtn { border:1px solid var(--line); white-space:nowrap; font-size:12px; }
 #home #backup { margin:26px 0 0; } #backup button { background:#fff; }
 #next { width:100%; margin-top:6px; } #next small { display:block; color:var(--soft); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #next:disabled { cursor:default; background:none; } #next:disabled span { opacity:.45; }
+#pick { width:100%; max-width:none; margin-top:6px; }
 #next.ready { background:var(--go); border-color:var(--go); color:#fff; } #next.ready small { color:inherit; } #next.ready:hover { background:#084d43; }
 #tts { border:0; padding:0; margin:12px 0; display:flex; gap:6px; } #tts legend { font-size:12px; color:var(--soft); padding:0; margin-bottom:4px; } #voice { flex:1; min-width:0; }
 #speak[aria-pressed=true] { background:var(--go); border-color:var(--go); color:#fff; }

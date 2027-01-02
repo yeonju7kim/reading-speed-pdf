@@ -1175,6 +1175,7 @@ async function render() {
   $("next").title = next?.title || "";
   $("nexttitle").textContent = next?.title || "읽을 논문이 더 없어요";
   $("next").onclick = () => { location.href = viewerLink(next); };
+  fillPick(list, papers, cats);
   $("goto").hidden = !p || !!run;
   if (p) {
     const own = rs.filter((r) => !r.tts), s = own.reduce((a, r) => a + r.seconds, 0), speed = s >= 60 ? own.reduce((a, r) => a + r.words, 0) / s * 60 : 200;
@@ -1331,6 +1332,30 @@ function nextPaper(list, papers, cur) {
   const left = [...list.slice(at), ...list.slice(0, at)].filter((l) => l.key !== doc.key && !done.has(l.key));
   return left.find((l) => l.cat === cat) || left[0];
 }
+// 순서와 상관없이 골라서 여는 목록. 읽을 논문은 카테고리별로, 목록에 없는 읽던 논문은 따로 묶는다. 다 읽은 논문은 뺀다.
+let picks = [], pickKey = "";
+function fillPick(list, papers, cats) {
+  const of = (key) => papers.find((p) => p.key === key), open = (o) => o.key !== doc?.key && !of(o.key)?.done;
+  const groups = [...cats.map((c) => [c, list.filter((l) => l.cat === c && open(l))]), ["읽던 논문", papers.filter((p) => open(p) && !list.some((l) => l.key === p.key))]].filter(([, os]) => os.length);
+  picks = groups.flatMap(([, os]) => os);
+  const label = (o) => { const p = of(o.key); return (o.title.length > 70 ? o.title.slice(0, 70) + "…" : o.title) + (p ? ` (${Math.floor(p.frac * 100)}%)` : ""); };
+  $("pick").hidden = !doc || !picks.length;
+  const now = JSON.stringify(groups.map(([c, os]) => [c, os.map((o) => [o.key, label(o)])]));
+  if (now === pickKey) return; // 펼쳐 놓고 고르는 동안 다시 그리면 닫힌다
+  pickKey = now;
+  $("pick").replaceChildren(new Option("다른 논문 고르기", ""), ...groups.map(([c, os]) => {
+    const g = document.createElement("optgroup");
+    g.label = c;
+    g.append(...os.map((o) => new Option(label(o), o.key)));
+    return g;
+  }));
+}
+$("pick").onchange = (e) => {
+  const to = picks.find((o) => o.key === e.target.value);
+  e.target.value = "";
+  e.target.blur();
+  if (to) location.href = viewerLink(to);
+};
 async function askCat(old = "") {
   const name = prompt(old ? "카테고리의 새 이름" : "새 카테고리 이름", old)?.trim().slice(0, 40);
   if (!name) return "";
