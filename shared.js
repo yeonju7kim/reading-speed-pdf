@@ -82,7 +82,7 @@ export async function addCat(name) {
 
 // ── 백업 ────────────────────────────────────────────────
 const BACKUP = "reading-speed-pdf";
-const ITEM = /^(paper|list|note|hl):/, SETTING = ["color", "penColor", "unit", "mode", "arxivAuto", "folded", "ttsRate", "ttsVoice"];
+const ITEM = /^(paper|list|note|hl):/, SETTING = ["color", "penColor", "unit", "mode", "arxivAuto", "folded", "ttsRate", "ttsVoice", "ttsTimes"];
 export async function exportAll() {
   return JSON.stringify({ app: BACKUP, at: Date.now(), data: await chrome.storage.local.get(null) });
 }

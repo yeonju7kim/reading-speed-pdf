@@ -82,7 +82,7 @@ async function openData(data, name, source = "", handle = null) {
   $("page").value = 1;
   $("nav").hidden = false;
   $("empty").hidden = $("home").hidden = $("resume").hidden = true;
-  $("memo").hidden = $("pen").hidden = $("speak").hidden = $("rate").hidden = false;
+  $("memo").hidden = $("pen").hidden = $("speak").hidden = $("rate").hidden = $("times").hidden = false;
   idle();
   const url = source || "";
   doc = { key: url ? paperKey(url) : "fp:" + pdf.fingerprints[0], url, pages: pdf.numPages, words: null, body: 0 };
@@ -789,7 +789,7 @@ function takeBreak() {
   rest = cur;
   markGroup(cur, true);
 }
-const idleLimit = () => Math.max(IDLE_SECONDS, count(run.cur.text).words / IDLE_WPM * 60) * 1000;
+const idleLimit = () => Math.max(IDLE_SECONDS, count(run.cur.text).words / IDLE_WPM * 60) * (speaking ? +ttsTimes : 1) * 1000;
 setInterval(() => { if (run && !busy && !run.pausedAt && performance.now() - run.last > idleLimit()) takeBreak(); }, 1000);
 
 $("unit").value = unit;
@@ -853,9 +853,9 @@ addEventListener("blur", () => { if (!speaking) pause(); }); // 소리로 들을
 addEventListener("focus", unpause);
 
 // ── 소리로 듣기 ─────────────────────────────────────────
-// 한 문장을 다 말하면 다음 문장으로 넘긴다. Space나 ↓로 건너뛰고 ↑로 되돌아간다.
-let speaking = false, turn = 0, partNow = 0;
-let { ttsRate, ttsVoice } = await chrome.storage.local.get({ ttsRate: "1", ttsVoice: {} }); // ttsVoice = { 언어: 목소리 이름 }
+// 한 문장을 고른 횟수만큼 말하면 다음 문장으로 넘긴다. Space나 ↓로 건너뛰고 ↑로 되돌아간다.
+let speaking = false, turn = 0, partNow = 0, roundNow = 1; // roundNow = 이 문장을 몇 번째 말하는 중인지
+let { ttsRate, ttsVoice, ttsTimes } = await chrome.storage.local.get({ ttsRate: "1", ttsVoice: {}, ttsTimes: "1" }); // ttsVoice = { 언어: 목소리 이름 }
 const synth = window.speechSynthesis;
 const langOf = (text) => ((text.match(/[가-힣]/g) || []).length > (text.match(/\p{L}/gu) || []).length * 0.2 ? "ko" : "en");
 const voicesFor = (lang) => synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
@@ -879,13 +879,21 @@ function setRate(r) {
   if (!r || r === ttsRate) return;
   $("rate").value = ttsRate = r;
   chrome.storage.local.set({ ttsRate });
-  speakCur(partNow); // 말하던 문장부터 새 속도로
+  speakCur(partNow, roundNow); // 말하던 문장부터 새 속도로
 }
 $("rate").onchange = (e) => { setRate(e.target.value); e.target.blur(); };
 $("voice").onchange = (e) => {
   if (e.target.value) { ttsVoice = { ...ttsVoice, [doc?.lang || "en"]: e.target.value }; chrome.storage.local.set({ ttsVoice }); }
-  e.target.blur(); fillVoices(); speakCur(partNow);
+  e.target.blur(); fillVoices(); speakCur(partNow, roundNow);
 };
+$("times").value = ttsTimes;
+$("times").onchange = (e) => { // 말하던 문장부터 바로 적용된다
+  ttsTimes = e.target.value;
+  chrome.storage.local.set({ ttsTimes });
+  e.target.blur();
+  if (speaking && run) showRound();
+};
+const showRound = () => { $("state").textContent = +ttsTimes > 1 && roundNow <= +ttsTimes ? `읽는 중 (${ttsTimes}번 중 ${roundNow}번째)` : "읽는 중"; };
 
 // 인용 번호는 빼고, 긴 글은 중간에 끊기는 목소리가 있어 긴 문장은 쉼표나 띄어쓰기에서 나눈다.
 function spoken(text) {
@@ -902,18 +910,20 @@ function quiet() {
   hush();
   speechButton();
 }
-function speakCur(first = 0) {
+function speakCur(first = 0, round = 1) {
   if (!speaking || !run || editing) return;
   hush();
   const mine = turn, lang = langOf(run.cur.text), voice = voiceFor(lang) || voiceFor(doc.lang), parts = spoken(run.cur.text);
   partNow = Math.min(first, parts.length - 1);
+  roundNow = round;
+  showRound();
   parts.forEach((part, k) => {
     if (k < first) return;
     const u = new SpeechSynthesisUtterance(part);
     if (voice) { u.voice = voice; u.lang = voice.lang; }
     u.rate = rateFor(voice);
     u.onstart = () => { if (mine === turn) partNow = k; };
-    if (k === parts.length - 1) u.onend = () => { if (mine === turn && speaking) step(); };
+    if (k === parts.length - 1) u.onend = () => { if (mine === turn && speaking) { if (round < +ttsTimes) speakCur(0, round + 1); else step(); } };
     u.onerror = (e) => {
       if (mine !== turn || !speaking) return;
       console.error(e.error);
